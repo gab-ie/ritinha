@@ -31,7 +31,19 @@ export const adminCreatePaths = {
   usuarios: `${adminListPaths.usuarios}/novo`,
 };
 
-export const adminUserEditPath = `${adminListPaths.usuarios}/:userId?/editar`;
+export const adminRecordPaths = {
+  item: `${adminListPaths.estoque}/:itemId`,
+  editItem: `${adminListPaths.estoque}/:itemId/editar`,
+  editSupplier: `${adminListPaths.fornecedores}/:fornecedorId/editar`,
+  editUser: `${adminListPaths.usuarios}/:userId/editar`,
+};
+
+export const adminPreviewPaths = {
+  item: `${adminListPaths.estoque}/detalhes`,
+  editItem: `${adminListPaths.estoque}/editar`,
+  editSupplier: `${adminListPaths.fornecedores}/editar`,
+  editUser: `${adminListPaths.usuarios}/editar`,
+};
 
 const patientsPath = '/recepcao/pacientes';
 const patientPath = `${patientsPath}/:pacienteId`;

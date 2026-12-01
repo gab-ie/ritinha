@@ -9,7 +9,7 @@ export function Layout({ sector, items, activePath, topbarTitle, children }) {
   const [mobileMenu, setMobileMenu] = useState(false);
   const location = useLocation();
   const clinical = sector === 'enfermagem' || sector === 'medico';
-  const shellClass = sector === 'recepcao' ? 'reception-shell' : clinical ? 'clinical-shell' : '';
+  const shellClass = sector === 'recepcao' ? 'reception-shell' : clinical ? 'clinical-shell' : sector === 'admin' ? 'admin-shell' : '';
   return <div className={`app-shell ${shellClass}`.trim()} lang={shellClass ? 'pt-BR' : undefined}>
     {mobileMenu && <div className="scrim" onClick={()=>setMobileMenu(false)} />}
     <aside className={`sidebar ${mobileMenu?'sidebar--open':''}`}>
