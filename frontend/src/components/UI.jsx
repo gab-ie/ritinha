@@ -2,7 +2,7 @@ import { Link } from 'react-router';
 import { useId } from 'react';
 import {
   Activity, ArrowLeft, ArrowRight, ArrowLeftRight, CalendarDays,
-  ChartNoAxesColumn, ChevronDown, ClipboardList, FileText, House,
+  ChartNoAxesColumn, ChevronDown, CircleCheck, ClipboardList, Clock, FileText, House,
   LayoutDashboard, Package, Plus, Search, ShieldCheck, Truck,
   UserRound, Users, Inbox, Check, Save, Download, Filter,
 } from 'lucide-react';
@@ -14,7 +14,7 @@ const iconMap = { activity: Activity, 'arrow-left': ArrowLeft, 'arrow-right': Ar
   house: House, 'layout-dashboard': LayoutDashboard, package: Package,
   plus: Plus, search: Search, 'shield-check': ShieldCheck, truck: Truck,
   'user-round': UserRound, users: Users, inbox: Inbox, check: Check,
-  save: Save, download: Download, filter: Filter };
+  save: Save, download: Download, filter: Filter, clock: Clock, 'circle-check': CircleCheck };
 
 export function Glyph({ name = 'activity', size = 18, ...props }) {
   const Icon = iconMap[name] || Activity;
@@ -28,7 +28,7 @@ export function Button({ children, icon, variant = 'primary', to, type = 'button
 }
 export function PageHead({ title, description, action, kicker }) {
   return <div className="page-head">
-    <div><div className="page-kicker">{kicker || 'Sistema Rita'}</div>
+    <div>{kicker !== false && <div className="page-kicker">{kicker || 'Sistema Rita'}</div>}
       <h1>{title}</h1>{description && <p>{description}</p>}</div>
     {action && <div className="page-action">{action}</div>}
   </div>;
@@ -44,16 +44,18 @@ export function Card({ title, description, children, action, className = '' }) {
 }
 export function Stats({ items }) {
   return <div className="stats-grid">{items.map((it) => <div className="stat" key={it.title}>
-    <div className="stat-label">{it.title}</div><div className="stat-value">—</div>
+    <div className="stat-label">{it.title}</div>
+    {it.icon && <span className={`stat-icon stat-icon--${it.tone ?? 'green'}`}><Glyph name={it.icon} /></span>}
+    <div className="stat-value">{it.value ?? '—'}</div>
     {it.note && <div className="stat-note">{it.note}</div>}
   </div>)}</div>;
 }
 export function Empty({ title, description, icon = 'inbox' }) {
-  return <div className="empty-state"><span className="empty-icon"><Glyph name={icon} size={27} /></span>
+  return <div className="empty-state">{icon && <span className="empty-icon"><Glyph name={icon} size={27} /></span>}
     <strong>{title}</strong><p>{description}</p></div>;
 }
-export function DataTable({ columns, children, empty }) {
-  return <div className="table-scroll">
+export function DataTable({ columns, children, empty, scrollLabel }) {
+  return <div className="table-scroll" role={scrollLabel ? 'region' : undefined} aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}>
     <table className="data-table">
       <thead><tr>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
       {children && <tbody>{children}</tbody>}
@@ -64,23 +66,34 @@ export function DataTable({ columns, children, empty }) {
 export function TableEmpty({ columns, title, description, icon }) {
   return <DataTable columns={columns} empty={<Empty title={title} description={description} icon={icon}/>} />;
 }
-export function Field({ label, placeholder, type = 'text', options, required = false, multi = false, readOnly = false, disabled = false, min, step }) {
+export function Field({
+  label, name = label, hint, placeholder, type = 'text', options, required = false, multi = false,
+  readOnly = false, disabled = false, defaultValue, inputMode, min, step, pattern,
+}) {
   const id = useId();
-  const common = { id, name: label, required, disabled: disabled || readOnly };
-  return <label className="field" htmlFor={id}><span className="field-label">{label}{required && <em> *</em>}</span>
+  const common = { id, name, required, disabled: disabled || readOnly, defaultValue };
+  return <label className="field" htmlFor={id}><span className="field-label">{label}{hint && <> <small>{hint}</small></>}{required && <em> *</em>}</span>
     {multi ? <textarea {...common} rows={4} placeholder={placeholder || ''} />
-    : options ? <span className="select-wrap"><select {...common} defaultValue=""><option value="">{placeholder || 'Selecionar'}</option>{options.map(o=><option key={o} value={o}>{o}</option>)}</select><Glyph name="chevron-down" size={15}/></span>
-    : <input {...common} type={type} min={min} step={step} placeholder={placeholder || ''} />}
+    : options ? <span className="select-wrap"><select {...common} defaultValue={defaultValue ?? ''}><option value="">{placeholder || 'Selecionar'}</option>{options.map(option => {
+      const { value, label: optionLabel } = typeof option === 'string' ? { value: option, label: option } : option;
+      return <option key={value} value={value}>{optionLabel}</option>;
+    })}</select><Glyph name="chevron-down" size={15}/></span>
+    : <input {...common} type={type} inputMode={inputMode} min={min} step={step} pattern={pattern} placeholder={placeholder || ''} />}
   </label>;
 }
-export function Filters({ fields, search, action, actionTo }) {
+export function Filters({ fields, search, action, actionTo, searchProps }) {
   return <form className="filters" onSubmit={e=>e.preventDefault()}>
-    {search && <div className="filter-search"><Glyph name="search" size={17}/><input aria-label="Buscar" placeholder={search} /></div>}
+    {search && <div className="filter-search"><Glyph name="search" size={17}/><input aria-label="Buscar" placeholder={search} {...searchProps} /></div>}
     <div className="filter-grid">{fields.map((f,i)=><Field key={i} {...f} suffix={`filter-${i}`}/>)}</div>
     {action && <div className="filter-actions"><Button to={actionTo} disabled={!actionTo} icon="plus">{action}</Button></div>}
   </form>;
 }
-export function Shortcut({ title, text, icon, to, cta = 'Abrir' }) {
+export function Shortcut({ title, text, icon, to, cta = 'Abrir', compact = false }) {
+  if (compact) return <Link className="shortcut shortcut--compact" to={to}>
+    <span className="shortcut-icon"><Glyph name={icon} size={21}/></span>
+    <span><strong>{title}</strong><span className="shortcut-description">{text}</span></span>
+  </Link>;
+
   return <div className="shortcut"><span className="shortcut-icon"><Glyph name={icon} size={21}/></span>
     <strong>{title}</strong><p>{text}</p><Button to={to} variant="soft">{cta} <Glyph name="arrow-right" size={14}/></Button></div>;
 }
@@ -90,7 +103,7 @@ export function SectionBlock({ number, title, subtitle, children }) {
 export function FormGrid({ children, columns = 3 }) {
   return <div className={`form-grid form-grid-${columns}`}>{children}</div>;
 }
-export function FormActions({ back, backLabel='Voltar', submitLabel='Salvar rascunho' }) {
-  return <div className="form-actions"><Button to={back} variant="outline" icon="arrow-left">{backLabel}</Button>
-    <div className="form-actions-right"><Button type="submit" icon="save" disabled>{submitLabel}</Button></div></div>;
+export function FormActions({ back, backLabel='Voltar', submitLabel='Salvar rascunho', disabled = true, withIcons = true }) {
+  return <div className="form-actions"><Button to={back} variant="outline" icon={withIcons ? 'arrow-left' : undefined}>{backLabel}</Button>
+    <div className="form-actions-right"><Button type="submit" icon={withIcons ? 'save' : undefined} disabled={disabled}>{submitLabel}</Button></div></div>;
 }

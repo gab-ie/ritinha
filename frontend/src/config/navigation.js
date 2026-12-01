@@ -32,3 +32,15 @@ export const adminCreatePaths = {
 };
 
 export const adminUserEditPath = `${adminListPaths.usuarios}/:userId?/editar`;
+
+const patientsPath = '/recepcao/pacientes';
+const patientPath = `${patientsPath}/:pacienteId`;
+
+export const receptionPaths = {
+  overview: sectors.recepcao.start,
+  attendances: '/recepcao/atendimentos',
+  patients: patientsPath,
+  newPatient: `${patientsPath}/novo`,
+  patient: patientPath,
+  editPatient: `${patientPath}/editar`,
+};

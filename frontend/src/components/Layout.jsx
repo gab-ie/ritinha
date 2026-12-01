@@ -4,11 +4,11 @@ import { useState } from 'react';
 import { sectors } from '../config/navigation';
 import { Glyph } from './UI';
 
-export function Layout({ sector, items, activePath, children }) {
+export function Layout({ sector, items, activePath, topbarTitle, children }) {
   const cfg = sectors[sector];
   const [mobileMenu, setMobileMenu] = useState(false);
   const location = useLocation();
-  return <div className="app-shell">
+  return <div className={sector === 'recepcao' ? 'app-shell reception-shell' : 'app-shell'} lang={sector === 'recepcao' ? 'pt-BR' : undefined}>
     {mobileMenu && <div className="scrim" onClick={()=>setMobileMenu(false)} />}
     <aside className={`sidebar ${mobileMenu?'sidebar--open':''}`}>
       <Link to={cfg.start} className="brand" onClick={()=>setMobileMenu(false)}>
@@ -26,7 +26,7 @@ export function Layout({ sector, items, activePath, children }) {
     </aside>
     <div className="page-column">
       <header className="topbar"><button onClick={()=>setMobileMenu(!mobileMenu)} className="menu-trigger" aria-expanded={mobileMenu} aria-controls="sector-navigation" aria-label={mobileMenu ? 'Fechar navegação' : 'Abrir navegação'}><PanelLeft size={22}/></button>
-        <span className="topbar-section">{cfg.label}</span>
+        <span className="topbar-section">{topbarTitle ?? cfg.label}</span>
         <div className="topbar-user"><CircleUserRound size={24}/><span>{cfg.role}<small>{cfg.subtitle}</small></span></div>
       </header>
       <main className="page-content" key={location.pathname}>{children}</main>

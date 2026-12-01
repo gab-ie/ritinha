@@ -1,38 +1,68 @@
-import { Button, Card, Empty, Field, Filters, FormActions, FormGrid, PageHead, SectionBlock, Shortcut, Stats, TableEmpty } from '../components/UI';
+import { useState } from 'react';
+import { Button, Card, DataTable, Empty, Filters, PageHead, Shortcut, Stats } from '../components/UI';
+import { CancelAttendanceDialog } from '../components/ReceptionDialogs';
+import { receptionPaths } from '../config/navigation';
+import '../styles/reception.css';
 
-export function ReceptionOverview(){return <>
-  <PageHead title="Visão Geral" description="Bom dia! Confira o movimento da unidade hoje."/>
-  <Stats items={[{title:'Pacientes registrados'},{title:'Em fila de espera'},{title:'Finalizados hoje'}]}/>
-  <Card title="Movimentação do dia" description="Resumo das etapas acompanhadas."><Stats items={[{title:'Chegadas hoje'},{title:'Aguardando triagem'},{title:'Atendimento médico'},{title:'Concluídos'}]}/></Card>
-  <Card title="Acesso rápido" description="Atalhos para ações frequentes da recepção."><div className="shortcut-grid">
-    <Shortcut title="Novo cadastro" text="Registrar paciente no sistema." icon="user-round" to="/recepcao/pacientes/novo"/>
-    <Shortcut title="Consultar pacientes" text="Buscar e visualizar atendimentos." icon="users" to="/recepcao/atendimentos"/>
-    <Shortcut title="Acompanhar recepção" text="Monitorar fila e situação." icon="clipboard-list" to="/recepcao/atendimentos"/>
-  </div></Card>
-  <Card title="Últimas atualizações" description="Atividades administrativas recentes."><Empty title="Nenhuma atualização registrada" description="As atividades administrativas recentes serão exibidas aqui." /></Card>
-</>}
+const indicators = [
+  { title: 'Chegadas hoje', note: 'pacientes registrados', icon: 'users' },
+  { title: 'Aguardando triagem', note: 'em fila de espera', icon: 'clock', tone: 'lilac' },
+  { title: 'Atendimentos concluídos', note: 'finalizados hoje', icon: 'circle-check' },
+];
 
-export function ReceptionQueue(){return <>
-  <PageHead title="Atendimento e recepção" description="Consulta de atendimentos e acompanhamento das chegadas." action={<Button to="/recepcao/pacientes/novo" icon="plus">Novo cadastro</Button>}/>
-  <Card><Filters search="Buscar por nome ou CPF..." fields={[]} />
-  <TableEmpty columns={['PACIENTE','CPF','CHEGADA','SITUAÇÃO','ATENDIMENTO','AÇÃO']} title="Nenhum atendimento registrado" description="Os atendimentos da recepção serão exibidos aqui." /></Card>
-</>}
+export function ReceptionOverview() {
+  return <>
+    <PageHead kicker={false} title="Visão Geral" description="Bom dia! Confira o movimento da unidade hoje." />
+    <Stats items={indicators} />
+    <Card className="reception-panel" title="Movimentação do dia" description="Resumo das etapas acompanhadas.">
+      <ul className="reception-stages">
+        {['Triagem', 'Atendimento médico', 'Concluído'].map(stage => (
+          <li key={stage}><span>{stage}</span><span>—</span></li>
+        ))}
+      </ul>
+    </Card>
+    <Card className="reception-panel" title="Acesso rápido" description="Atalhos para ações frequentes da recepção.">
+      <div className="shortcut-grid">
+        <Shortcut compact title="Novo cadastro" text="Registrar paciente" icon="plus" to={receptionPaths.newPatient} />
+        <Shortcut compact title="Consultar pacientes" text="Consultar cadastros e histórico" icon="search" to={receptionPaths.patients} />
+        <Shortcut compact title="Acompanhar atendimentos" text="Monitorar chegadas e etapas" icon="activity" to={receptionPaths.attendances} />
+      </div>
+    </Card>
+    <Card title="Últimas atualizações" description="Atividades administrativas recentes.">
+      <Empty icon={null} title="Nenhuma atualização registrada" description="As atividades administrativas recentes serão exibidas aqui." />
+    </Card>
+  </>;
+}
 
-export function PatientRegistration(){return <>
-  <PageHead title="Cadastro de Paciente" description="Preencha os dados para registrar um novo paciente no sistema." />
-  <p className="helper-banner">Campos marcados com * são obrigatórios. Os demais podem ser preenchidos posteriormente.</p>
-  <form onSubmit={e=>e.preventDefault()}>
-  <SectionBlock number="1" title="Dados pessoais" subtitle="Informações básicas do paciente para identificação e registro."><FormGrid>
-    <Field label="Nome completo" required placeholder="Nome completo"/>
-    <Field label="CPF" required placeholder="000.000.000-00"/>
-    <Field label="Data de nascimento" type="date" required/>
-    <Field label="Nome social" placeholder="Informe o nome social, se aplicável"/>
-    <Field label="Sexo" options={['Feminino','Masculino','Não informado']} />
-    <Field label="Estado civil" options={['Solteiro(a)','Casado(a)','Divorciado(a)','Viúvo(a)','Não informado']}/>
-  </FormGrid></SectionBlock>
-  <SectionBlock number="2" title="Informações de contato" subtitle="Dados para comunicação, localização e acompanhamento administrativo."><FormGrid>
-    <Field label="Telefone" type="tel"/><Field label="E-mail" type="email" placeholder="Informe o e-mail"/><Field label="CEP"/>
-    <Field label="Endereço"/><Field label="Número"/><Field label="Bairro"/><Field label="Cidade"/><Field label="Estado" options={['PE','AL','PB','BA','Outros']}/>
-  </FormGrid></SectionBlock>
-  <FormActions back="/recepcao/atendimentos" backLabel="Cancelar" submitLabel="Salvar cadastro"/>
-  </form></>}
+export function ReceptionQueue({ atendimentos = [], onSearch, onCancelAttendance }) {
+  const [selectedId, setSelectedId] = useState(null);
+  const selected = selectedId === null ? undefined : atendimentos.find(item => item.id === selectedId && item.podeCancelar);
+
+  return <>
+    <PageHead kicker={false} title="Atendimentos" action={<Button to={receptionPaths.patients} icon="plus">Registrar chegada</Button>} />
+    <Filters search="Buscar por nome ou CPF..." fields={[]} searchProps={{
+      name: 'busca', type: 'search', 'aria-label': 'Buscar por nome ou CPF',
+      onChange: event => onSearch?.(event.target.value),
+    }} />
+    <Card className="reception-list reception-list--attendances">
+      <DataTable scrollLabel="Lista de atendimentos" columns={['PACIENTE', 'CPF', 'CHEGADA', 'CADASTRO', 'SITUAÇÃO DO ATENDIMENTO', 'AÇÃO']}
+        empty={!atendimentos.length && <Empty icon={null} title="Nenhum atendimento registrado" description="Os atendimentos da recepção serão exibidos aqui." />}>
+        {atendimentos.length > 0 && atendimentos.map(item => (
+          <tr key={item.id}>
+            <td>{item.nomePaciente}</td>
+            <td>{item.cpf || '—'}</td>
+            <td>{item.chegada || '—'}</td>
+            <td>{item.situacaoCadastro || '—'}</td>
+            <td>{item.situacao || '—'}</td>
+            <td>{item.id && item.podeCancelar && (
+              <Button variant="outline" onClick={() => setSelectedId(item.id)}>Cancelar atendimento</Button>
+            )}</td>
+          </tr>
+        ))}
+      </DataTable>
+    </Card>
+    {selected && <CancelAttendanceDialog
+      key={selected.id} atendimento={selected} onDismiss={() => setSelectedId(null)} onConfirm={onCancelAttendance}
+    />}
+  </>;
+}

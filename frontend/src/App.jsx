@@ -6,12 +6,13 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {routes.map(({ path, profile, render, activePath }) => (
+        {routes.map(({ path, profile, render, activePath, topbarTitle }) => (
           <Route key={path} path={path} element={profile ? (
             <Layout
               sector={profile}
               items={routes.filter(route => route.profile === profile && route.menu)}
               activePath={activePath ?? path}
+              topbarTitle={topbarTitle}
             >
               {render()}
             </Layout>
