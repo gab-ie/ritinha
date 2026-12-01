@@ -2,10 +2,11 @@ import Login from '../pages/Login';
 import { ReceptionOverview, ReceptionQueue } from '../pages/Reception';
 import { PatientDetails, PatientEdit, PatientList, PatientRegistration } from '../pages/ReceptionPatients';
 import { NursingOverview, TriageQueue, TriageForm, TriageHistory } from '../pages/Nursing';
-import { MedicalOverview, MedicalQueue, MedicalRecord, MedicalHistory } from '../pages/Medical';
+import { MedicalOverview, MedicalQueue, MedicalHistory } from '../pages/Medical';
+import { MedicalRecord } from '../pages/MedicalRecord';
 import { AdminOverview, AdminList, Reports } from '../pages/Admin';
 import { EditUser, NewMovement, NewStockItem, NewSupplier, UserForm } from '../pages/AdminForms';
-import { adminCreatePaths, adminListPaths, adminUserEditPath, receptionPaths } from './navigation';
+import { adminCreatePaths, adminListPaths, adminUserEditPath, receptionPaths, nursingPaths, medicalPaths } from './navigation';
 
 export const routes = [
   { path: '/', profile: null, render: () => <Login /> },
@@ -15,15 +16,16 @@ export const routes = [
   { path: receptionPaths.newPatient, profile: 'recepcao', topbarTitle: 'Cadastro de Paciente', render: () => <PatientRegistration />, activePath: receptionPaths.patients },
   { path: receptionPaths.patient, profile: 'recepcao', topbarTitle: 'Pacientes', render: () => <PatientDetails />, activePath: receptionPaths.patients },
   { path: receptionPaths.editPatient, profile: 'recepcao', topbarTitle: 'Editar paciente', render: () => <PatientEdit />, activePath: receptionPaths.patients },
-  { path: '/enfermagem', profile: 'enfermagem', render: () => <NursingOverview />, menu: { label: 'Visão geral', icon: 'house' } },
-  { path: '/enfermagem/fila', profile: 'enfermagem', render: () => <TriageQueue />, menu: { label: 'Fila de triagem', icon: 'users' } },
-  { path: '/enfermagem/ficha', profile: 'enfermagem', render: () => <TriageForm />, activePath: '/enfermagem/fila' },
-  { path: '/enfermagem/registros', profile: 'enfermagem', render: () => <TriageHistory />, menu: { label: 'Registros de triagem', icon: 'clipboard-list' } },
-  { path: '/medico', profile: 'medico', render: () => <MedicalOverview />, menu: { label: 'Visão geral', icon: 'house' } },
-  { path: '/medico/fila', profile: 'medico', render: () => <MedicalQueue />, menu: { label: 'Fila de atendimento', icon: 'users' } },
-  { path: '/medico/atendimento', profile: 'medico', render: () => <MedicalRecord />, activePath: '/medico/fila' },
-  { path: '/medico/historico', profile: 'medico', render: () => <MedicalHistory />, menu: { label: 'Histórico de atendimentos', icon: 'file-text' } },
-  { path: '/medico/registro', profile: 'medico', render: () => <MedicalRecord readOnly />, activePath: '/medico/historico' },
+  { path: nursingPaths.overview, profile: 'enfermagem', render: () => <NursingOverview />, menu: { label: 'Visão geral', icon: 'house' } },
+  { path: nursingPaths.queue, profile: 'enfermagem', render: () => <TriageQueue />, menu: { label: 'Fila de triagem', icon: 'users' } },
+  { path: nursingPaths.form, profile: 'enfermagem', render: () => <TriageForm />, activePath: nursingPaths.queue },
+  { path: nursingPaths.history, profile: 'enfermagem', render: () => <TriageHistory />, menu: { label: 'Registros de triagem', icon: 'file-text' } },
+  { path: nursingPaths.record, profile: 'enfermagem', render: () => <TriageForm readOnly />, activePath: nursingPaths.history },
+  { path: medicalPaths.overview, profile: 'medico', render: () => <MedicalOverview />, menu: { label: 'Visão Geral', icon: 'house' } },
+  { path: medicalPaths.queue, profile: 'medico', render: () => <MedicalQueue />, menu: { label: 'Fila de Atendimento', icon: 'users' } },
+  { path: medicalPaths.form, profile: 'medico', render: () => <MedicalRecord />, activePath: medicalPaths.queue },
+  { path: medicalPaths.history, profile: 'medico', render: () => <MedicalHistory />, menu: { label: 'Histórico de Atendimentos', icon: 'file-text' } },
+  { path: medicalPaths.record, profile: 'medico', render: () => <MedicalRecord readOnly />, activePath: medicalPaths.history },
   { path: '/admin', profile: 'admin', render: () => <AdminOverview />, menu: { label: 'Visão geral', icon: 'layout-dashboard' } },
   { path: adminListPaths.estoque, profile: 'admin', render: () => <AdminList kind="estoque" />, menu: { label: 'Estoque', icon: 'package' } },
   { path: adminListPaths.movimentacoes, profile: 'admin', render: () => <AdminList kind="movimentacoes" />, menu: { label: 'Movimentações', icon: 'arrow-left-right' } },

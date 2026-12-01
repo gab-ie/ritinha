@@ -8,7 +8,9 @@ export function Layout({ sector, items, activePath, topbarTitle, children }) {
   const cfg = sectors[sector];
   const [mobileMenu, setMobileMenu] = useState(false);
   const location = useLocation();
-  return <div className={sector === 'recepcao' ? 'app-shell reception-shell' : 'app-shell'} lang={sector === 'recepcao' ? 'pt-BR' : undefined}>
+  const clinical = sector === 'enfermagem' || sector === 'medico';
+  const shellClass = sector === 'recepcao' ? 'reception-shell' : clinical ? 'clinical-shell' : '';
+  return <div className={`app-shell ${shellClass}`.trim()} lang={shellClass ? 'pt-BR' : undefined}>
     {mobileMenu && <div className="scrim" onClick={()=>setMobileMenu(false)} />}
     <aside className={`sidebar ${mobileMenu?'sidebar--open':''}`}>
       <Link to={cfg.start} className="brand" onClick={()=>setMobileMenu(false)}>

@@ -44,3 +44,24 @@ export const receptionPaths = {
   patient: patientPath,
   editPatient: `${patientPath}/editar`,
 };
+
+export const nursingPaths = {
+  overview: sectors.enfermagem.start,
+  queue: '/enfermagem/fila',
+  form: '/enfermagem/ficha/:atendimentoId?',
+  history: '/enfermagem/registros',
+  record: '/enfermagem/registros/:atendimentoId',
+};
+
+export const medicalPaths = {
+  overview: sectors.medico.start,
+  queue: '/medico/fila',
+  form: '/medico/atendimento/:atendimentoId?',
+  history: '/medico/historico',
+  record: '/medico/registro/:atendimentoId?',
+};
+
+export const triageDestinations = [
+  { value: 'sala_espera', label: 'Sala de espera' },
+  { value: 'emergencia', label: 'Emergência / sala de choque' },
+];

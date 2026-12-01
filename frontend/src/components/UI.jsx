@@ -4,7 +4,7 @@ import {
   Activity, ArrowLeft, ArrowRight, ArrowLeftRight, CalendarDays,
   ChartNoAxesColumn, ChevronDown, CircleCheck, ClipboardList, Clock, FileText, House,
   LayoutDashboard, Package, Plus, Search, ShieldCheck, Truck,
-  UserRound, Users, Inbox, Check, Save, Download, Filter,
+  UserRound, Users, Inbox, Check, Save, Download, Filter, TriangleAlert,
 } from 'lucide-react';
 
 const iconMap = { activity: Activity, 'arrow-left': ArrowLeft, 'arrow-right': ArrowRight,
@@ -14,7 +14,7 @@ const iconMap = { activity: Activity, 'arrow-left': ArrowLeft, 'arrow-right': Ar
   house: House, 'layout-dashboard': LayoutDashboard, package: Package,
   plus: Plus, search: Search, 'shield-check': ShieldCheck, truck: Truck,
   'user-round': UserRound, users: Users, inbox: Inbox, check: Check,
-  save: Save, download: Download, filter: Filter, clock: Clock, 'circle-check': CircleCheck };
+  save: Save, download: Download, filter: Filter, clock: Clock, 'circle-check': CircleCheck, 'triangle-alert': TriangleAlert };
 
 export function Glyph({ name = 'activity', size = 18, ...props }) {
   const Icon = iconMap[name] || Activity;
@@ -68,13 +68,13 @@ export function TableEmpty({ columns, title, description, icon }) {
 }
 export function Field({
   label, name = label, hint, placeholder, type = 'text', options, required = false, multi = false,
-  readOnly = false, disabled = false, defaultValue, inputMode, min, step, pattern,
+  readOnly = false, disabled = false, defaultValue, value, onChange, inputMode, min, step, pattern,
 }) {
   const id = useId();
-  const common = { id, name, required, disabled: disabled || readOnly, defaultValue };
+  const common = { id, name, required, disabled: disabled || readOnly, defaultValue: value === undefined ? defaultValue : undefined, value, onChange };
   return <label className="field" htmlFor={id}><span className="field-label">{label}{hint && <> <small>{hint}</small></>}{required && <em> *</em>}</span>
     {multi ? <textarea {...common} rows={4} placeholder={placeholder || ''} />
-    : options ? <span className="select-wrap"><select {...common} defaultValue={defaultValue ?? ''}><option value="">{placeholder || 'Selecionar'}</option>{options.map(option => {
+    : options ? <span className="select-wrap"><select {...common} defaultValue={value === undefined ? defaultValue ?? '' : undefined}><option value="">{placeholder || 'Selecionar'}</option>{options.map(option => {
       const { value, label: optionLabel } = typeof option === 'string' ? { value: option, label: option } : option;
       return <option key={value} value={value}>{optionLabel}</option>;
     })}</select><Glyph name="chevron-down" size={15}/></span>
@@ -88,14 +88,14 @@ export function Filters({ fields, search, action, actionTo, searchProps }) {
     {action && <div className="filter-actions"><Button to={actionTo} disabled={!actionTo} icon="plus">{action}</Button></div>}
   </form>;
 }
-export function Shortcut({ title, text, icon, to, cta = 'Abrir', compact = false }) {
+export function Shortcut({ title, text, icon, to, cta = 'Abrir', compact = false, ctaVariant = 'soft' }) {
   if (compact) return <Link className="shortcut shortcut--compact" to={to}>
     <span className="shortcut-icon"><Glyph name={icon} size={21}/></span>
     <span><strong>{title}</strong><span className="shortcut-description">{text}</span></span>
   </Link>;
 
   return <div className="shortcut"><span className="shortcut-icon"><Glyph name={icon} size={21}/></span>
-    <strong>{title}</strong><p>{text}</p><Button to={to} variant="soft">{cta} <Glyph name="arrow-right" size={14}/></Button></div>;
+    <strong>{title}</strong>{text && <p>{text}</p>}<Button to={to} variant={ctaVariant}>{cta} <Glyph name="arrow-right" size={14}/></Button></div>;
 }
 export function SectionBlock({ number, title, subtitle, children }) {
   return <Card className="form-section" title={`${number}. ${title}`} description={subtitle}>{children}</Card>;
