@@ -63,9 +63,6 @@ export function DataTable({ columns, children, empty, scrollLabel }) {
     {empty}
   </div>;
 }
-export function TableEmpty({ columns, title, description, icon }) {
-  return <DataTable columns={columns} empty={<Empty title={title} description={description} icon={icon}/>} />;
-}
 export function Field({
   label, name = label, hint, placeholder, type = 'text', options, required = false, multi = false,
   readOnly = false, disabled = false, defaultValue, value, onChange, inputMode, min, step, pattern,

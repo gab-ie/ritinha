@@ -233,7 +233,7 @@
 }
 
 .reception-shell .filter-search:focus-within {
-  outline: 2px solid var(--apple-dark);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -243,7 +243,7 @@
 }
 
 .reception-shell .filter-search input::placeholder {
-  color: var(--muted);
+  color: var(--placeholder);
 }
 
 .reception-shell .reception-list {
@@ -272,7 +272,7 @@
 }
 
 .reception-shell .table-scroll:focus-visible {
-  outline: 2px solid var(--apple-dark);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 

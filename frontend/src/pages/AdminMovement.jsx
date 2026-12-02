@@ -41,6 +41,8 @@ function MovementForm({ type, onTypeChange, initialItemId, itens, locais, fornec
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
   const [lotId, setLotId] = useState('');
+  const [lotNumber, setLotNumber] = useState('');
+  const [expiration, setExpiration] = useState('');
   const [reason, setReason] = useState('');
   const entry = type === 'entrada';
   const exit = type === 'saida';
@@ -63,6 +65,11 @@ function MovementForm({ type, onTypeChange, initialItemId, itens, locais, fornec
     (tracksLot ? String(row.loteId) === lotId : row.loteId == null)) : undefined;
   const requiresReason = adjustment || ['perda', 'avaria', 'vencimento'].includes(reason);
 
+  function clearEntryLot() {
+    setLotNumber('');
+    setExpiration('');
+  }
+
   function changeOrigin(event) {
     const id = event.target.value;
     setOrigin(id);
@@ -71,16 +78,24 @@ function MovementForm({ type, onTypeChange, initialItemId, itens, locais, fornec
   }
 
   function selectType(nextType) {
-    setOrigin('');
-    setDestination('');
-    setLotId('');
+    const keepsOrigin = (exit || transfer) && (nextType === 'saida' || nextType === 'transferencia');
+    const keepsDestination = (entry || transfer) && (nextType === 'entrada' || nextType === 'transferencia');
+    if (!keepsOrigin) {
+      setOrigin('');
+      setLotId('');
+    }
+    if (!keepsDestination) setDestination('');
+    clearEntryLot();
     setReason('');
     onTypeChange(nextType);
   }
 
   const destinationField = <Field name="localDestinoId" label="Local de destino"
     placeholder={transfer ? 'Selecionar outro local de estoque' : 'Selecionar local de estoque'}
-    options={destinationOptions} value={destination} onChange={event => setDestination(event.target.value)}
+    options={destinationOptions} value={destination} onChange={event => {
+      setDestination(event.target.value);
+      if (entry) clearEntryLot();
+    }}
     required disabled={!destinationOptions.length || (transfer && !originRecord)} />;
 
   return <AdminForm title="Registrar movimentação" description="Selecione a operação e preencha os campos correspondentes."
@@ -97,7 +112,11 @@ function MovementForm({ type, onTypeChange, initialItemId, itens, locais, fornec
           </div>
         </fieldset>
         <Field name="itemId" label="Produto" placeholder="Selecionar item cadastrado" options={recordOptions(itens)}
-          value={item ? itemId : ''} onChange={event => { setItemId(event.target.value); setLotId(''); }} required disabled={!itens.length} />
+          value={item ? itemId : ''} onChange={event => {
+            setItemId(event.target.value);
+            setLotId('');
+            clearEntryLot();
+          }} required disabled={!itens.length} />
         <Field name="quantidade" label="Quantidade" placeholder="Informar quantidade" type="number" min={0} step="any" required
           onChange={event => event.target.setCustomValidity(event.target.value && event.target.valueAsNumber <= 0 ? 'Informe uma quantidade maior que zero.' : '')} />
         {entry ? destinationField : <Field name={adjustment ? 'localEstoqueId' : 'localOrigemId'} label={adjustment ? 'Local de estoque' : 'Local de origem'}
@@ -109,8 +128,13 @@ function MovementForm({ type, onTypeChange, initialItemId, itens, locais, fornec
         {entry && <>
           <Field name="fornecedorId" label="Fornecedor" placeholder="Selecionar fornecedor" options={recordOptions(fornecedores, 'razaoSocial')}
             required disabled={!fornecedores.length} />
-          {showLot && <Field name="numeroLote" label="Número do lote (quando exigido)" placeholder="Informar lote" required={tracksLot} disabled={!item} />}
-          {showExpiration && <Field name="validade" label="Validade (quando exigida)" type="date" required={tracksExpiration} disabled={!item} />}
+          {showLot && <Field name="numeroLote" label="Número do lote (quando exigido)" placeholder="Informar lote" required={tracksLot}
+            disabled={!item} value={lotNumber} onChange={event => {
+              setLotNumber(event.target.value);
+              setExpiration('');
+            }} />}
+          {showExpiration && <Field name="validade" label="Validade (quando exigida)" type="date" required={tracksExpiration}
+            disabled={!item} value={expiration} onChange={event => setExpiration(event.target.value)} />}
         </>}
         {exit && <>
           <Field name="motivoSaida" label="Motivo da saída" placeholder="Consumo / perda / avaria / vencimento" options={exitReasons}
@@ -129,13 +153,13 @@ function MovementForm({ type, onTypeChange, initialItemId, itens, locais, fornec
         </label>}
       </FormGrid>
     </Card>
-    <Card key={`documento-${type}`} title="Documento e registro" description="Informações para rastreabilidade da operação.">
+    <Card title="Documento e registro" description="Informações para rastreabilidade da operação.">
       <FormGrid columns={2}>
         <Field name="documentoReferencia" label="Referência do documento (se houver)" placeholder="Informar número ou referência" />
         {exit || adjustment
-          ? <Field name="justificativa" label={adjustment ? 'Motivo do ajuste' : 'Justificativa (obrigatória em perdas e baixas)'}
+          ? <Field key={type} name="justificativa" label={adjustment ? 'Motivo do ajuste' : 'Justificativa (obrigatória em perdas e baixas)'}
             placeholder="Descrever motivo" required={requiresReason} pattern={'.*\\S.*'} />
-          : <Field name="observacoes" label="Observações (opcional)" placeholder="Descrever observações" />}
+          : <Field key="observacoes" name="observacoes" label="Observações (opcional)" placeholder="Descrever observações" />}
       </FormGrid>
       <p className="admin-form-note">Data, horário e usuário responsável serão registrados pelo sistema.</p>
     </Card>

@@ -220,7 +220,7 @@
 }
 
 .admin-table .table-scroll:focus-visible {
-  outline: 2px solid var(--apple-dark);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -287,7 +287,7 @@
 }
 
 .admin-period-filter summary:focus-visible {
-  outline: 2px solid var(--apple-dark);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -318,12 +318,12 @@
 }
 
 .admin-shell .select-wrap select:has(option[value=""]:checked),
-.admin-shell .field input::placeholder,
-.admin-shell .field input[readonly] {
-  color: var(--muted);
+.admin-shell .field input::placeholder {
+  color: var(--placeholder);
 }
 
 .admin-shell .field input[readonly] {
+  color: var(--muted);
   background: var(--admin-surface);
 }
 
@@ -448,7 +448,7 @@
 
 .admin-segments input:focus-visible + span,
 .admin-report-types input:focus-visible + span {
-  outline: 2px solid var(--apple-dark);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 

@@ -326,7 +326,7 @@
 }
 
 .clinical-table .table-scroll:focus-visible {
-  outline: 2px solid var(--apple-dark);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -504,7 +504,7 @@
 
 .clinical-shell .field input::placeholder,
 .clinical-shell .field textarea::placeholder {
-  color: var(--muted);
+  color: var(--placeholder);
 }
 
 .clinical-shell .field input:disabled,
