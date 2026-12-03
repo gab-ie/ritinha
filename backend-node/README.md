@@ -19,16 +19,25 @@ Dentro de `backend-node/`, copie `.env.example` para `.env` se o arquivo local a
 
 `PORT` aceita somente dígitos decimais e deve representar um inteiro entre `1` e `65535`. Quando a variável está ausente, a porta é `3000`. O servidor escuta somente em `127.0.0.1`. O Node.js carrega `.env` nativamente se o arquivo existir. Mantenha o arquivo local fora do Git.
 
+Para o PostgreSQL local, o modelo define `DB_HOST`, `DB_PORT`, `DB_NAME=rita_dev` e `DB_USER=rita_dev_app`. Informe em `DB_PASSWORD` a senha da conta técnica de aplicação. As cinco variáveis são obrigatórias quando a instância Sequelize é criada. Use aspas no arquivo de ambiente para preservar espaços nas extremidades ou um `#` na senha. A API HTTP pode ser iniciada e testada independentemente do banco.
+
 | Comando | Finalidade |
 | --- | --- |
 | `npm start` | Inicia a API HTTP local. |
 | `npm run dev` | Inicia a API e reinicia o processo quando o Node.js detecta alterações nos arquivos observados. |
-| `npm test` | Executa a suíte com `node --test` e o isolamento padrão do Node.js. |
+| `npm test` | Executa os testes de configuração e HTTP com `node --test`, independentemente do PostgreSQL. |
+| `npm run test:integration` | Executa os testes Sequelize somente contra o PostgreSQL de teste. |
 | `npm audit` | Consulta vulnerabilidades conhecidas nas dependências. |
 
 Os testes HTTP abrem portas temporárias em loopback. A suíte é independente do `.env` local e de um servidor iniciado manualmente.
 
 Em sessões restritas do Codex, o runner padrão pode receber `spawn EPERM` ao criar subprocessos. Nesse ambiente, é possível executar a suíte no mesmo processo com `node --test --test-isolation=none`. Esse contorno é apenas para a sessão de validação. O script do projeto continua sendo `node --test`.
+
+## Testes de integração PostgreSQL
+
+Em `backend-node/.env.test`, configure as mesmas cinco variáveis `DB_*` para `DB_NAME=rita_test` e `DB_USER=rita_test_app`, com a senha da conta de aplicação de teste. O runner lê somente esse arquivo. Ele recusa valores herdados divergentes em `DB_*` e nos equivalentes `PG*`, assim como opções herdadas do driver que alteram a sessão. Mantenha `.env.test` fora do Git.
+
+Execute `npm run test:integration` a partir de `backend-node/`. O banco de teste deve estar acessível e a conta deve ter `CONNECT` no banco e `USAGE` no esquema `public`, sem `CREATE` no banco ou nesse esquema e sem atributos administrativos. A suíte autentica o Sequelize, verifica a identidade e os privilégios efetivos com consultas de leitura e encerra o pool. Falhas de configuração ou conexão fazem o comando falhar.
 
 ## Estrutura
 
@@ -37,9 +46,16 @@ Em sessões restritas do Codex, o runner padrão pode receber `spawn EPERM` ao c
 | `src/app.js` | Configura o Express, os middlewares e a rota de health check. |
 | `src/server.js` | Inicia o listener HTTP e trata falhas de configuração e escuta. |
 | `src/config/env.js` | Valida a porta e define o host de loopback. |
+| `src/config/database.js` | Valida as variáveis de conexão PostgreSQL. |
+| `src/database/sequelize.js` | Cria uma instância Sequelize com logging SQL desativado. |
+| `src/database/migrate.js` | Executa os comandos de migrations como um processo separado do Express. |
+| `src/database/migrations.js` | Valida o destino, configura o Umzug e protege o histórico. |
+| `migrations/` | Recebe os arquivos oficiais de migrations em CommonJS. |
 | `src/middlewares/errors.js` | Padroniza erros HTTP e delega falhas após o envio dos cabeçalhos. |
 | `tests/http.test.js` | Verifica respostas HTTP, cabeçalhos de segurança e tratamento de falhas. |
 | `tests/env.test.js` | Verifica os valores aceitos, rejeitados e padrão da configuração. |
+| `tests/database.test.js` | Testa a configuração do banco e a criação da instância sem conexão. |
+| `tests/integration/postgresql.integration.js` | Verifica autenticação, leitura, identidade, privilégios e encerramento no PostgreSQL de teste. |
 | `.env.example` e `.env` | Modelo versionável e configuração local ignorada pelo Git. |
 | `package.json` e `package-lock.json` | Scripts, declarações de dependências e versões resolvidas. |
 
@@ -70,9 +86,85 @@ Antes do envio dos cabeçalhos, as falhas tratadas usam este formato JSON.
 
 Após o envio dos cabeçalhos, o middleware delega um erro com mensagem fixa e sem a stack da exceção original. O manipulador padrão do Express encerra a conexão sem escrever uma segunda resposta HTTP. [Guia de tratamento de erros do Express](https://expressjs.com/en/guide/error-handling/#the-default-error-handler)
 
+## Migrations
+
+O Umzug **3.8.3** executa as migrations com Sequelize 6 e guarda os nomes aplicados em `public.rita_migration_history` via SequelizeStorage. Na primeira aplicação, o executor inicializa o histórico em uma transação e revoga o acesso de `PUBLIC` e da conta de aplicação. Também verifica o proprietário da tabela e os privilégios efetivos antes de usar o histórico. O Express tem um ponto de entrada próprio e carrega apenas o ambiente da aplicação. [Umzug 3.8.3](https://github.com/sequelize/umzug/tree/v3.8.3#sequelize-storage)
+
+### Arquivos de credenciais
+
+Configure `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` e `DB_PASSWORD` em cada arquivo, com a senha da conta correspondente. Os quatro arquivos são privados e ignorados pelo Git. O executor abre somente o arquivo do ambiente selecionado, rejeita variáveis herdadas divergentes e confere o banco, o usuário autenticado e o papel ativo antes de aplicar ou reverter.
+
+| Arquivo em `backend-node/` | Banco | Conta | Uso |
+| --- | --- | --- | --- |
+| `.env` | `rita_dev` | `rita_dev_app` | Aplicação local. |
+| `.env.test` | `rita_test` | `rita_test_app` | Testes da conta de aplicação. |
+| `.env.migrations` | `rita_dev` | `rita_dev_migrator` | Comandos de migrations em desenvolvimento. |
+| `.env.migrations.test` | `rita_test` | `rita_test_migrator` | Comandos e suíte de migrations em teste. |
+
+### Comandos
+
+Execute em `backend-node/` com as dependências de desenvolvimento instaladas.
+
+| Comando | Efeito |
+| --- | --- |
+| `npm run migrations:status` | Lista as migrations aplicadas e pendentes em `rita_dev`, em modo somente leitura. |
+| `npm run migrations:up` | Aplica as migrations oficiais pendentes em `rita_dev`. |
+| `npm run migrations:test:status` | Lista as migrations aplicadas e pendentes em `rita_test`, em modo somente leitura. |
+| `npm run migrations:test:up` | Aplica as migrations oficiais pendentes em `rita_test`. |
+| `npm run migrations:test:down -- <arquivo.js>` | Reverte a última migration aplicada em teste, desde que o nome completo corresponda. |
+| `npm run test:migrations` | Aplica e reverte uma migration de teste com tabela e histórico exclusivos no `rita_test`. |
+
+Use nomes cronológicos em `migrations/`, como `AAAAMMDDHHMMSS-descricao.js`. Exporte `up` e `down` e use o `context` recebido como QueryInterface. Passe a transação do Sequelize a cada operação de estrutura quando o PostgreSQL permitir. Conceda à aplicação, na própria migration, somente os privilégios necessários sobre os objetos criados. A fixture de teste fica em `tests/fixtures/migrations/` e é carregada só pela suíte de migrations. [Contexto e ordem dos arquivos no Umzug](https://github.com/sequelize/umzug/tree/v3.8.3#modifying-the-parameters-passed-to-your-migration-methods)
+
+Execute **um único processo de migrations por vez em cada banco**. Uma reversão pode excluir estruturas e causar perda de dados. Revise a função `down` antes de executá-la. O SequelizeStorage atualiza o histórico após o término da função de migration. Se houver uma falha nesse intervalo, confira o catálogo e o histórico antes de repetir o comando.
+
+### Preparar PostgreSQL 18 em outra máquina
+
+Para criar os bancos em uma instalação nova, abra o `psql` como administrador e execute o roteiro abaixo. O `\password` solicita a senha interativamente. Mantenha cada senha no arquivo privado da conta correspondente.
+
+```sql
+\set ON_ERROR_STOP on
+
+CREATE ROLE rita_dev_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE ROLE rita_dev_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE ROLE rita_test_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE ROLE rita_test_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+
+\password rita_dev_app
+\password rita_dev_migrator
+\password rita_test_app
+\password rita_test_migrator
+
+CREATE DATABASE rita_dev OWNER rita_dev_migrator;
+CREATE DATABASE rita_test OWNER rita_test_migrator;
+
+REVOKE ALL ON DATABASE rita_dev FROM PUBLIC;
+REVOKE ALL ON DATABASE rita_test FROM PUBLIC;
+GRANT CONNECT ON DATABASE rita_dev TO rita_dev_app;
+GRANT CONNECT ON DATABASE rita_test TO rita_test_app;
+
+\connect rita_dev
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE, CREATE ON SCHEMA public TO rita_dev_migrator;
+GRANT USAGE ON SCHEMA public TO rita_dev_app;
+
+\connect rita_test
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE, CREATE ON SCHEMA public TO rita_test_migrator;
+GRANT USAGE ON SCHEMA public TO rita_test_app;
+```
+
+Mantenha os papéis independentes e reserve a criação de objetos ao migrator. Os privilégios sobre tabelas e sequências são concedidos por objeto, conforme a necessidade de cada migration. Em uma instalação existente, revise as permissões e os privilégios padrão antes de usar o executor. [Privilégios no PostgreSQL](https://www.postgresql.org/docs/18/ddl-priv.html)
+
+## Dependências
+
+A adoção do Umzug retirou a cadeia do Sequelize CLI que incluía `js-beautify`, `glob` e `minimatch`. [Umzug 3.8.3](https://github.com/sequelize/umzug/releases/tag/v3.8.3)
+
+O Sequelize **6.37.8** depende de `uuid@8.3.2`, afetado pelo aviso moderado GHSA-w5hq-g745-h8pq. A falha envolve `v3`, `v5` e `v6` com um buffer de saída fornecido pelo chamador. Os caminhos avaliados do Sequelize usam `v1` e `v4`, e a API ainda não usa o ORM. O projeto mantém temporariamente a resolução do Sequelize sem override. Antes da implantação, reavalie as dependências de produção e desenvolvimento e as correções disponíveis. [Aviso de segurança do uuid](https://github.com/uuidjs/uuid/security/advisories/GHSA-w5hq-g745-h8pq)
+
 ## Segurança e escopo atual
 
 - O Helmet aplica cabeçalhos de segurança, incluindo CSP, `X-Content-Type-Options` e `X-Frame-Options`. HSTS e a diretiva CSP `upgrade-insecure-requests` são habilitados em `NODE_ENV=production`. A execução local usa HTTP e a terminação TLS fica para a implantação.
 - O Express omite `X-Powered-By` e limita o parser JSON a 100 KiB.
 - As respostas de erro e os diagnósticos HTTP usam mensagens controladas. O middleware evita devolver ou registrar corpos de requisição e detalhes da exceção original.
-- A API está na etapa de fundação. Persistência, integração com PostgreSQL, autenticação, sessões, CORS, rate limiting e rotas de negócio ainda não foram implementados.
+- A integração inicial com o PostgreSQL está disponível na fábrica Sequelize e na suíte de integração. Persistência nas rotas, autenticação, sessões, CORS, rate limiting e rotas de negócio ainda não foram implementados.
