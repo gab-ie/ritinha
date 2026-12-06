@@ -37,9 +37,9 @@ Em sessões restritas do Codex, o runner padrão pode receber `spawn EPERM` ao c
 
 Em `backend-node/.env.test`, configure as mesmas cinco variáveis `DB_*` para `DB_NAME=rita_test` e `DB_USER=rita_test_app`, com a senha da conta de aplicação de teste. A conexão recusa valores herdados divergentes em `DB_*` e nos equivalentes `PG*`, assim como opções herdadas do driver que alteram a sessão. Mantenha `.env.test` fora do Git.
 
-Execute `npm run test:integration` a partir de `backend-node/`. O banco de teste deve estar acessível e a conta deve ter `CONNECT` no banco e `USAGE` no esquema `public`, sem `CREATE` no banco ou nesse esquema e sem atributos administrativos. A suíte autentica o Sequelize, verifica a identidade e os privilégios efetivos com consultas de leitura e encerra o pool. Falhas de configuração ou conexão fazem o comando falhar.
+Execute `npm run test:integration` a partir de `backend-node/`. O banco de teste deve estar acessível e a conta deve ter `CONNECT` no banco e `USAGE` no esquema `public`, sem `CREATE` no banco ou nesse esquema e sem atributos administrativos. A suíte autentica o Sequelize, verifica a identidade e os privilégios efetivos, exercita os endpoints de autenticação e encerra os pools. Falhas de configuração ou conexão fazem o comando falhar.
 
-A suíte de provisionamento incluída nesse comando usa também `.env.migrations.test` para criar e remover um esquema exclusivo por execução. O provisionamento e a disputa entre transações utilizam a conta `rita_test_app` nesse esquema, com dados sintéticos. A tabela oficial pode estar ausente ou já conter contas.
+As suítes de provisionamento e autenticação usam também `.env.migrations.test` para criar e remover esquemas exclusivos por execução. A conta `rita_test_app` executa os fluxos com dados sintéticos nesses esquemas. A tabela oficial pode estar ausente ou já conter contas.
 
 ## Estrutura
 
@@ -191,17 +191,56 @@ O comando verifica se já há administrador antes de pedir os dados. Após calcu
 - Cada instalação atende uma única unidade de saúde. Multi-tenancy, gestão de múltiplas unidades e vínculos entre usuários e unidades ficam fora do escopo.
 - Registro profissional e UF serão tratados no gerenciamento de usuários, com finalidade exclusivamente cadastral, de identificação e de rastreabilidade assistencial. Verificação de habilitação, diplomas e regularidade junto aos conselhos, assim como gestão de recursos humanos, ficam fora do escopo do Rita.
 - O cadastro de profissionais usará convites temporários, individuais e de uso único para o titular definir sua senha. Contas sem credenciais permanecerão inativas. A ativação exigirá um convite vigente e uma conta sem desativação administrativa. Revogar o convite ou desativar a conta impedirá a ativação por esse convite. O mecanismo de entrega será definido posteriormente.
-- Endpoints de usuários, login HTTP, sessões, convites, recuperação de senha e autorização por perfil ficam para etapas futuras.
+- Gerenciamento de usuários, convites, recuperação de senha e autorização por perfil ficam para etapas futuras.
+
+## Autenticação e sessões
+
+O servidor usa a conta técnica de aplicação. Para autenticar, aplique as migrations oficiais de usuários e sessões com o Umzug e use uma conta ativa com hash Argon2id. Em desenvolvimento, execute `npm run migrations:status`, confira o destino e aplique as pendências com `npm run migrations:up`. Confira novamente o status antes de iniciar o servidor. Uma instalação sem administrador pode usar o comando de provisionamento documentado acima. A rota de saúde continua independente do banco. A instalação usa uma política uniforme para recepção, enfermagem, medicina e administração.
+
+- `SESSION_IDLE_MINUTES` define o tempo de inatividade da instalação. O padrão é **30 minutos** e a faixa aceita é **15 a 60 minutos inteiros**. Configuração inválida impede a inicialização. Para mudar o valor, ajuste o ambiente e reinicie o servidor. Sessões já emitidas mantêm seu prazo anterior até renovação explícita ou expiração.
+- A duração absoluta é **12 horas** a partir do login. O servidor encerra o acesso ao atingir o primeiro prazo, por inatividade ou por duração absoluta. A prorrogação só vale para sessão ainda ativa e respeita o limite de 12 horas. Após qualquer expiração, o usuário precisa autenticar-se de novo.
+- `AUTH_ORIGIN` é a origem pública exata, sem barra final. O padrão local é `http://127.0.0.1:<PORT>`. HTTP é aceito apenas para loopback fora de `NODE_ENV=production`. Em produção, configure uma origem HTTPS e faça a terminação TLS no proxy que encaminha para o backend em loopback. Sirva o futuro frontend e a API pela mesma origem pública.
+- O navegador recebe o cookie de sessão `rita_session`, com `HttpOnly`, `SameSite=Strict` e `Path=/`, sem `Domain`, `Expires` ou `Max-Age` na emissão. Em HTTPS, o nome é `__Host-rita_session` e o cookie tem `Secure`. O identificador opaco tem 256 bits aleatórios e o PostgreSQL guarda somente seu digest SHA-256. Não é necessária uma chave de assinatura para validar esse cookie. Cada login emite um novo identificador e revoga o anterior apresentado. A atividade preserva o identificador. As operações POST exigem `Origin` exata e o login exige JSON. Renovação e logout também exigem o token CSRF vinculado à sessão. Respostas de autenticação usam `Cache-Control: no-store`. O login lê o hash da senha apenas internamente e as respostas usam a projeção pública.
+
+| Operação | Contrato |
+| --- | --- |
+| `POST /api/auth/login` | Aceita JSON com `identifier` (e-mail ou username) e `password`. Retorna `200` com `user`, `session` e `csrfToken`, além do cookie. Conta inexistente, inativa ou senha errada recebem o mesmo `401`. |
+| `GET /api/auth/session` | Com cookie válido, retorna os mesmos campos sem alterar a expiração. Adequado para consultas automáticas. |
+| `POST /api/auth/session/activity` | Com cookie, origem válida e cabeçalho `X-CSRF-Token`, renova a inatividade e devolve os prazos atualizados. O futuro cliente deve chamar a rota apenas em resposta à interação do profissional, como digitação ou ação em tela. |
+| `POST /api/auth/logout` | Com cookie, origem válida e `X-CSRF-Token`, revoga a sessão no servidor, limpa o cookie e retorna `204`. |
+
+O objeto `session` tem `expiresAt`, `absoluteExpiresAt`, `warningAt` e `serverTime` em UTC no formato ISO 8601. `warningAt` é cinco minutos antes do prazo efetivo e pode já ter passado quando restarem menos de cinco minutos. O futuro React poderá usar `serverTime` para calcular o atraso até o aviso e substituir os prazos após uma renovação. Sessão ausente, revogada ou expirada retorna `401 SESSION_REQUIRED`. O servidor consegue identificar qual rota foi usada, mas depende do cliente para que a rota de atividade represente interação real. Não a use como heartbeat, polling ou renovação ao buscar dados em segundo plano.
+
+### Armazenamento e revogação
+
+A migration `20261206010000-create-auth-sessions.js` cria `public.auth_sessions` com o digest do cookie como chave primária, a referência à conta, o token CSRF e dois prazos em `TIMESTAMPTZ`. A conta técnica de aplicação recebe `SELECT`, `INSERT` e `DELETE` na tabela de sessões. Seu privilégio `UPDATE` se restringe à coluna `expires_at`. Os privilégios sobre `users` são os da migration de usuários.
+
+O backend usa o mesmo pool Sequelize para contas e sessões. O PostgreSQL fornece o relógio para a expiração. Somente o login insere uma sessão. Uma consulta faz leitura e a renovação bloqueia a linha, confere novamente o tempo e atualiza uma sessão existente. O logout remove a linha antes de confirmar sucesso. Essa separação evita a reinserção por uma renovação concorrente. A API usa queries parametrizadas e não cria tabelas ao iniciar. Indisponibilidade do armazenamento retorna `503 SESSION_UNAVAILABLE` sem recorrer a memória.
+
+Sessões válidas sobrevivem à reinicialização do servidor com o mesmo banco e cookie. O login remove até 256 linhas expiradas por vez usando o índice de prazo, sem temporizador nem pool adicional. Entre logins, linhas expiradas podem permanecer no banco, mas não autenticam. Cada consulta autenticada relê o perfil atual e remove a sessão apresentada se observar uma conta inativa. **Requisito obrigatório da futura gestão de usuários**. Mudanças de senha, perfil ou situação da conta devem revogar todas as sessões afetadas na mesma operação de gestão. Nesta etapa, uma desativação seguida de reativação direta no banco pode passar sem ser observada pela API.
+
+### Limitação de tentativas de login
+
+- **Por conta**. Cinco falhas consecutivas em uma janela de 15 minutos, contada a partir da abertura do contador, impõem **60 segundos** de restrição temporária. E-mail e username da mesma conta compartilham o contador. O sucesso reinicia a sequência. Identificadores desconhecidos também são limitados. A janela agrega tentativas próximas e a pausa curta reduz o tempo de indisponibilidade para um profissional alvo de tentativas indevidas.
+- **Por origem de rede**. Sessenta falhas em cinco minutos por IP direto impõem **30 segundos** de restrição a novos logins dessa origem. O limiar mais alto acomoda IPs e estações compartilhados, mas pode afetar logins legítimos em redes que saem pelo mesmo endereço. O servidor usa o IP do socket. Atrás de um proxy, os clientes compartilham a cota do proxy. Cabeçalhos de IP encaminhado são ignorados.
+- Respostas de restrição usam `429` com `Retry-After`. Tentativas durante a restrição não prorrogam a pausa. A API admite até quatro verificações de login simultâneas por processo para conter a carga do Argon2. As restrições atingem novos logins, preservando sessões válidas. Um agente que persista pode provocar novas pausas.
+- Os contadores de conta e IP vivem em memória, com até **4.096 entradas por mapa**. Uma tentativa em cada mapa remove entradas expiradas sem verificações pendentes. Sob saturação, novas chaves recebem `429` até haver espaço. Reiniciar zera a limitação e vários processos mantêm contadores independentes. A operação prevista usa um processo. Os testes cobrem capacidade e reaproveitamento de espaço.
+
+### Fundamentação e limites
+
+- O contexto assistencial justifica o padrão de 30 minutos e a faixa institucional para períodos de exame e procedimento longe do teclado. O e-SUS APS documenta ajuste de inatividade pela instalação e usa cinco falhas como referência. O NIST distingue inatividade de duração total, e a OWASP orienta expiração no servidor, cookies protegidos e limitação de tentativas sem facilitar indisponibilidade. Os valores do Rita são decisões locais. [Ministério da Saúde, e-SUS APS §2.1.2](https://sisaps.saude.gov.br/sistemas/esusaps/docs/manual/PEC/PEC_02_adm_conf/#212-segurança) · [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) · [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) · [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)
+- Na SBIS v5.2, NGS1.02.16 orienta as mensagens genéricas, NGS1.02.20(b) requer armazenar a configuração de inatividade no banco, e NGS1.02.20(d) trata da visibilidade após o encerramento. O Rita usa **variável de ambiente** e encerra a sessão no backend. O bloqueio com retomada e recuperação de dados de NGS1.02.21 e o aviso visual configurável de NGS1.02.22 ficam para as etapas de frontend e módulos assistenciais. Cookies, HTTPS e expiração reduzem a exposição tratada por NGS1.02.23. Um cookie copiado ainda pode ser reutilizado enquanto a sessão continuar válida. [SBIS, PEP Clínica/Ambulatório v5.2](https://sbis.org.br/certificacao/v5.2/Requisitos_Certificacao_SBIS_PEP_ClinicaAmbulatorio_V5.2.pdf#page=69)
+- A autenticação usa senha como único fator. MFA, SSO, biometria, gerenciamento de dispositivos e análise de comportamento ficam fora desta etapa. O escopo é acadêmico, com dados sintéticos. As referências orientam o projeto e não representam certificação, conformidade integral ou prontidão para dados reais de pacientes.
 
 ## Dependências
 
 A adoção do Umzug retirou a cadeia do Sequelize CLI que incluía `js-beautify`, `glob` e `minimatch`. [Umzug 3.8.3](https://github.com/sequelize/umzug/releases/tag/v3.8.3)
 
-O Sequelize **6.37.8** depende de `uuid@8.3.2`, afetado pelo aviso moderado GHSA-w5hq-g745-h8pq. A falha envolve `v3`, `v5` e `v6` com um buffer de saída fornecido pelo chamador. Os caminhos avaliados do Sequelize usam `v1` e `v4`, e a API ainda não usa o ORM. O projeto mantém temporariamente a resolução do Sequelize sem override. Antes da implantação, reavalie as dependências de produção e desenvolvimento e as correções disponíveis. [Aviso de segurança do uuid](https://github.com/uuidjs/uuid/security/advisories/GHSA-w5hq-g745-h8pq)
+O Sequelize **6.37.8** depende de `uuid@8.3.2`, afetado pelo aviso moderado GHSA-w5hq-g745-h8pq. A falha envolve `v3`, `v5` e `v6` com um buffer de saída fornecido pelo chamador. Os caminhos avaliados do Sequelize usam `v1` e `v4`. O projeto mantém temporariamente a resolução do Sequelize sem override. Antes da implantação, reavalie as dependências de produção e desenvolvimento e as correções disponíveis. [Aviso de segurança do uuid](https://github.com/uuidjs/uuid/security/advisories/GHSA-w5hq-g745-h8pq)
 
 ## Segurança e escopo atual
 
 - O Helmet aplica cabeçalhos de segurança, incluindo CSP, `X-Content-Type-Options` e `X-Frame-Options`. HSTS e a diretiva CSP `upgrade-insecure-requests` são habilitados em `NODE_ENV=production`. A execução local usa HTTP e a terminação TLS fica para a implantação.
 - O Express omite `X-Powered-By` e limita o parser JSON a 100 KiB.
 - As respostas de erro e os diagnósticos HTTP usam mensagens controladas. O middleware evita devolver ou registrar corpos de requisição e detalhes da exceção original.
-- A integração inicial com o PostgreSQL está disponível na fábrica Sequelize e na suíte de integração. Persistência nas rotas, autenticação, sessões, CORS, rate limiting e rotas de negócio ainda não foram implementados.
+- O backend autentica contas ativas e limita o acesso às rotas de sessão. A API de negócio, permissões por perfil e integração com o frontend ficam para etapas futuras.

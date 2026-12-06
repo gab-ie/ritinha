@@ -1,12 +1,20 @@
-const app = require('./app');
+const { createApp } = require('./app');
+const { readAuthConfig } = require('./config/auth');
+const { validateIsolatedDatabaseEnvironment } = require('./config/database');
+const { assertDatabaseIdentity, createSequelize, getApplicationTarget } = require('./database/sequelize');
+const { createAuthRouter } = require('./http/auth');
+const { defineUser } = require('./models/user');
+const { createSessions, SessionStoreError } = require('./services/sessions');
 
 function start() {
     let config;
+    let authConfig;
 
     try {
         config = require('./config/env');
+        authConfig = readAuthConfig(process.env, config.port);
     } catch (error) {
-        if (error.code !== 'INVALID_PORT') {
+        if (!['INVALID_PORT', 'INVALID_AUTH_CONFIG'].includes(error.code)) {
             throw error;
         }
 
@@ -15,7 +23,34 @@ function start() {
         return;
     }
 
-    app.listen(config.port, config.host, (error) => {
+    const target = getApplicationTarget(process.env.NODE_ENV === 'test' ? 'test' : 'development');
+    let auth;
+    let database;
+    async function getAuthContext() {
+        auth ??= (async () => {
+            database = createSequelize(validateIsolatedDatabaseEnvironment(process.env, target));
+            try {
+                database.beforeConnect((connection) => {
+                    connection.dialectOptions = { connectionTimeoutMillis: 5000, statement_timeout: 10000 };
+                });
+                await assertDatabaseIdentity(database, target);
+                return { User: defineUser(database), sessions: createSessions(database, authConfig) };
+            } catch (error) {
+                await database.close();
+                database = undefined;
+                throw error;
+            }
+        })().catch(() => {
+            auth = undefined;
+            throw new SessionStoreError();
+        });
+        return auth;
+    }
+
+    const app = createApp(createAuthRouter({ config: authConfig, getAuthContext }));
+    const signals = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
+    const stop = () => server.close();
+    const server = app.listen(config.port, config.host, (error) => {
         if (error) {
             if (typeof error.errno !== 'number') {
                 throw error;
@@ -29,10 +64,20 @@ function start() {
             return;
         }
 
+        for (const signal of signals) process.once(signal, stop);
         console.log(
             `API do Sistema Rita: http://${config.host}:${config.port}`
         );
     });
+    server.once('close', () => {
+        for (const signal of signals) process.off(signal, stop);
+        if (database) {
+            database.close().catch(() => {
+                console.error('Falha ao encerrar o pool PostgreSQL.');
+                process.exitCode = 1;
+            });
+        }
+    });
 }
 
-start();
+if (require.main === module) start();

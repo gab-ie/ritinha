@@ -39,7 +39,10 @@ function defineUser(sequelize) {
         createdAt: 'created_at',
         updatedAt: 'updated_at',
         defaultScope: { attributes: [...publicFields] },
-        scopes: { public: { attributes: [...publicFields] } },
+        scopes: {
+            public: { attributes: [...publicFields] },
+            authentication: { attributes: [...publicFields, 'password_hash'] }
+        },
         hooks: {
             beforeUpdate(user, options) {
                 // A instância recebe os identificadores normalizados pelo banco e o timestamp.
