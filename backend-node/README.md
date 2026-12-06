@@ -217,7 +217,7 @@ A migration `20261206010000-create-auth-sessions.js` cria `public.auth_sessions`
 
 O backend usa o mesmo pool Sequelize para contas e sessões. O PostgreSQL fornece o relógio para a expiração. Somente o login insere uma sessão. Uma consulta faz leitura e a renovação bloqueia a linha, confere novamente o tempo e atualiza uma sessão existente. O logout remove a linha antes de confirmar sucesso. Essa separação evita a reinserção por uma renovação concorrente. A API usa queries parametrizadas e não cria tabelas ao iniciar. Indisponibilidade do armazenamento retorna `503 SESSION_UNAVAILABLE` sem recorrer a memória.
 
-Sessões válidas sobrevivem à reinicialização do servidor com o mesmo banco e cookie. O login remove até 256 linhas expiradas por vez usando o índice de prazo, sem temporizador nem pool adicional. Entre logins, linhas expiradas podem permanecer no banco, mas não autenticam. Cada consulta autenticada relê o perfil atual e remove a sessão apresentada se observar uma conta inativa. **Requisito obrigatório da futura gestão de usuários**. Mudanças de senha, perfil ou situação da conta devem revogar todas as sessões afetadas na mesma operação de gestão. Nesta etapa, uma desativação seguida de reativação direta no banco pode passar sem ser observada pela API.
+Sessões válidas sobrevivem à reinicialização do servidor com o mesmo banco e cookie. O login remove até 256 linhas expiradas por vez usando o índice de prazo, sem temporizador nem pool adicional. Entre logins, linhas expiradas podem permanecer no banco, mas não autenticam. Cada consulta autenticada relê o perfil atual e remove a sessão apresentada se observar uma conta inativa. Mudanças de senha, perfil ou situação da conta deverão revogar todas as sessões afetadas **na mesma transação**. Nesta etapa, uma desativação seguida de reativação direta no banco pode passar sem ser observada pela API.
 
 ### Limitação de tentativas de login
 
@@ -232,6 +232,43 @@ Sessões válidas sobrevivem à reinicialização do servidor com o mesmo banco 
 - Na SBIS v5.2, NGS1.02.16 orienta as mensagens genéricas, NGS1.02.20(b) requer armazenar a configuração de inatividade no banco, e NGS1.02.20(d) trata da visibilidade após o encerramento. O Rita usa **variável de ambiente** e encerra a sessão no backend. O bloqueio com retomada e recuperação de dados de NGS1.02.21 e o aviso visual configurável de NGS1.02.22 ficam para as etapas de frontend e módulos assistenciais. Cookies, HTTPS e expiração reduzem a exposição tratada por NGS1.02.23. Um cookie copiado ainda pode ser reutilizado enquanto a sessão continuar válida. [SBIS, PEP Clínica/Ambulatório v5.2](https://sbis.org.br/certificacao/v5.2/Requisitos_Certificacao_SBIS_PEP_ClinicaAmbulatorio_V5.2.pdf#page=69)
 - A autenticação usa senha como único fator. MFA, SSO, biometria, gerenciamento de dispositivos e análise de comportamento ficam fora desta etapa. O escopo é acadêmico, com dados sintéticos. As referências orientam o projeto e não representam certificação, conformidade integral ou prontidão para dados reais de pacientes.
 
+## Autorização por perfil
+
+A matriz estática em [src/config/permissions.js](src/config/permissions.js) usa o campo `role` de `users`. Cada conta tem um único perfil e cada operação exige um identificador explícito de permissão. A lista começa pelas responsabilidades confirmadas para os quatro setores do frontend. O perfil usado na navegação ou na prévia de login serve à interface. O backend usa o perfil atual lido do banco. Permissões ausentes e perfis inválidos são negados. O administrador segue as mesmas verificações.
+
+| Perfil | Consulta | Escrita prevista na matriz |
+| --- | --- | --- |
+| Recepção | Identificação e cadastro do paciente. Fila e histórico administrativos. | Cadastrar e atualizar o cadastro do paciente. Registrar chegada. |
+| Enfermagem | Identificação do paciente, fila e registros de triagem. | Criar, atualizar e finalizar triagem. Classificar risco. |
+| Médico | Identificação do paciente, resumo assistencial da triagem, fila médica, histórico pertinente e registro médico. | Criar, atualizar e finalizar atendimento médico. |
+| Administrador | Cadastros de usuários, itens de estoque e fornecedores. Movimentações e relatórios de estoque. | Criar e editar cadastros de usuários, itens e fornecedores. Registrar entrada, saída e transferência de estoque. |
+
+A regra por perfil é a primeira barreira. Os módulos devem limitar acesso aos registros e campos pertinentes e validar o estado de cada operação. Por exemplo, `pacientes.identificacao.consultar` cobre a projeção mínima de identificação. A recepção tem uma permissão separada de cadastro e seu histórico contém somente dados administrativos. A consulta médica de triagem usa um resumo e a atualização de registros clínicos deve respeitar atribuição, autoria e estado. O cadastro de itens não permite editar saldo diretamente.
+
+Continuam negados cancelamento de atendimento, reabertura ou correção de registros finalizados, consulta de prontuário médico pela enfermagem, acesso excepcional ao histórico, ajuste ou estorno de estoque e exportação de relatórios. Esses fluxos precisam de regras de acesso, estado e rastreabilidade. Permissões de cadastro de usuários não conferem acesso a senha, hash ou mudanças de perfil e situação. Convites, prescrição, gestão de RH e comprovação profissional ficam fora desta etapa.
+
+### Uso nos próximos endpoints
+
+Crie os middlewares com a mesma configuração e conexão de autenticação da API. Associe cada permissão a uma operação no código do servidor e aplique `requireCsrf` às escritas. Esse middleware valida a origem autorizada e o token da sessão.
+
+```js
+const { createAuthMiddleware } = require('../middlewares/auth');
+const { requirePermission } = require('../middlewares/authorization');
+const { authenticate, requireCsrf } = createAuthMiddleware({ config, getAuthContext });
+router.get('/itens', authenticate, requirePermission('estoque.itens.consultar'), listItems);
+router.post('/itens', authenticate, requirePermission('estoque.itens.criar'), requireCsrf, createItem);
+```
+
+A ausência de sessão válida retorna `401 SESSION_REQUIRED`. Uma operação sem permissão explicitamente concedida retorna `403 PERMISSION_DENIED`. Falhas de leitura da sessão ou da conta retornam `503 SESSION_UNAVAILABLE`. As rotas reais atuais de consulta, atividade e logout usam a autenticação compartilhada, e as escritas de sessão usam CSRF. As permissões de negócio só são exercitadas por rotas montadas na suíte de testes.
+
+### Requisitos da futura gestão de usuários
+
+- Revogar as sessões afetadas por mudanças de senha, perfil ou situação da conta na mesma transação da alteração.
+- Impedir elevação indevida e autoconcessão de privilégios, inclusive na criação de contas. Proteger o último administrador ativo contra desativação ou rebaixamento, inclusive sob operações concorrentes.
+- Restringir campos editáveis por operação e registrar autor, conta afetada, alteração e momento de forma rastreável. Excluir conteúdo clínico, senhas, hashes, cookies e tokens dos diagnósticos.
+
+A OWASP orienta menor privilégio, negação por padrão e verificação em cada requisição. Os arts. 6º e 46 da LGPD fundamentam a minimização e a proteção contra acesso não autorizado. A seção NGS1.03 da SBIS orienta a separação por perfil, operação e campo e o controle de mudanças de acesso. O projeto acadêmico mantém um perfil estático por conta, com gerenciamento dinâmico e múltiplos perfis fora do escopo. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) · [LGPD, arts. 6º e 46](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm) · [SBIS, PEP Clínica/Ambulatório v5.2, NGS1.03](https://sbis.org.br/certificacao/v5.2/Requisitos_Certificacao_SBIS_PEP_ClinicaAmbulatorio_V5.2.pdf#page=72)
+
 ## Dependências
 
 A adoção do Umzug retirou a cadeia do Sequelize CLI que incluía `js-beautify`, `glob` e `minimatch`. [Umzug 3.8.3](https://github.com/sequelize/umzug/releases/tag/v3.8.3)
@@ -243,4 +280,4 @@ O Sequelize **6.37.8** depende de `uuid@8.3.2`, afetado pelo aviso moderado GHSA
 - O Helmet aplica cabeçalhos de segurança, incluindo CSP, `X-Content-Type-Options` e `X-Frame-Options`. HSTS e a diretiva CSP `upgrade-insecure-requests` são habilitados em `NODE_ENV=production`. A execução local usa HTTP e a terminação TLS fica para a implantação.
 - O Express omite `X-Powered-By` e limita o parser JSON a 100 KiB.
 - As respostas de erro e os diagnósticos HTTP usam mensagens controladas. O middleware evita devolver ou registrar corpos de requisição e detalhes da exceção original.
-- O backend autentica contas ativas e limita o acesso às rotas de sessão. A API de negócio, permissões por perfil e integração com o frontend ficam para etapas futuras.
+- O backend autentica contas ativas, limita o acesso às rotas de sessão e oferece os middlewares de autorização. A aplicação das permissões aos endpoints de negócio e a integração com o frontend ficam para etapas futuras.

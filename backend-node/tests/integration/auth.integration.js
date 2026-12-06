@@ -4,6 +4,7 @@ const { once } = require('node:events');
 const { createServer } = require('node:http');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
+const express = require('express');
 const { QueryTypes } = require('sequelize');
 const request = require('supertest');
 const { createApp } = require('../../src/app');
@@ -14,13 +15,14 @@ const { createAuthRouter } = require('../../src/http/auth');
 const { defineUser } = require('../../src/models/user');
 const { hashPassword } = require('../../src/services/passwords');
 const { createSessions } = require('../../src/services/sessions');
+const { createRbacTestRouter } = require('../fixtures/rbac-router');
 const usersMigration = require('../../migrations/20261206000000-create-users');
 const sessionsMigration = require('../../migrations/20261206010000-create-auth-sessions');
 
 const MINUTE = 60_000;
 const START = Date.UTC(2026, 0, 1);
 
-async function client(t, User, { minutes, secure, realClock, schema = User.getTableName().schema } = {}) {
+async function client(t, User, { minutes, secure, realClock, schema = User.getTableName().schema, rbacUser } = {}) {
     let now = START;
     const config = readAuthConfig({
         SESSION_IDLE_MINUTES: minutes,
@@ -28,7 +30,14 @@ async function client(t, User, { minutes, secure, realClock, schema = User.getTa
     }, 3000);
     const sessions = createSessions(User.sequelize, config, { schema, clock: realClock ? undefined : () => now });
     const getAuthContext = async () => ({ User, sessions });
-    const router = createAuthRouter({ config, getAuthContext, clock: () => now });
+    const authRouter = createAuthRouter({ config, getAuthContext, clock: () => now });
+    const router = express.Router();
+    if (rbacUser) {
+        router.use('/rbac-test', createRbacTestRouter({
+            config, getAuthContext: async () => ({ User: rbacUser, sessions })
+        }));
+    }
+    router.use(authRouter);
     const server = createServer(createApp(router)).listen(0, '127.0.0.1');
     await once(server, 'listening');
     const close = () => new Promise((resolve) => server.close(resolve));
@@ -308,6 +317,125 @@ async function verifyAuth(t, User) {
                 assert.fail('A operação deveria ter sido recusada.');
             }), (error) => error.original?.code === '42501');
         }
+    });
+
+    await verifyRbac(t, User, password);
+}
+
+async function verifyRbac(t, User, password) {
+    function get(c, path, issued) {
+        const req = c.http.get(`/api/auth/rbac-test/${path}`);
+        return issued ? req.set('Cookie', cookie(issued)) : req;
+    }
+
+    await t.test('RBAC exige uma sessão válida e recusa sessões expiradas e revogadas', async (sub) => {
+        const c = await client(sub, User, { rbacUser: User });
+        await get(c, 'estoque').set('X-Role', 'admin').expect(401);
+        const first = await c.login('admin', password).expect(200);
+        await get(c, 'sem-contexto', first).expect(401);
+        c.advance(30 * MINUTE);
+        await get(c, 'estoque', first).expect(401);
+
+        const second = await c.login('admin', password).expect(200);
+        await get(c, 'estoque', second).expect(200, { role: 'admin' });
+        await post(c, 'logout', second).expect(204);
+        await get(c, 'estoque', second).expect(401);
+    });
+
+    await t.test('RBAC aplica menor privilégio, inclusive para admin e operações desconhecidas', async (sub) => {
+        const c = await client(sub, User, { rbacUser: User });
+        const receptionist = await c.login('recepcao', password).expect(200);
+        await get(c, 'identificacao', receptionist).expect(200, { role: 'recepcao' });
+        await get(c, 'triagem', receptionist).expect(403);
+        const doctor = await c.login('medico', password).expect(200);
+        await get(c, 'identificacao', doctor).expect(200, { role: 'medico' });
+        await get(c, 'triagem', doctor).expect(403);
+        await get(c, 'estoque', doctor).expect(403);
+        const nurse = await c.login('enfermagem', password).expect(200);
+        await get(c, 'triagem', nurse).expect(200, { role: 'enfermagem' });
+        const admin = await c.login('admin', password).expect(200);
+        await get(c, 'estoque', admin).expect(200, { role: 'admin' });
+        await get(c, 'triagem', admin).expect(403);
+        await get(c, 'indefinida', admin).expect(403, { error: {
+            code: 'PERMISSION_DENIED', message: 'Você não tem permissão para esta operação.'
+        } });
+    });
+
+    await t.test('RBAC recusa um perfil inválido encontrado no contexto autenticado', async (sub) => {
+        // O CHECK da tabela impede esse perfil. Exercita a defesa em profundidade com uma leitura simulada.
+        const rbacUser = {
+            async findByPk(id) {
+                const user = await User.findByPk(id);
+                return { ...user.toPublic(), role: 'perfil-invalido' };
+            }
+        };
+        const c = await client(sub, User, { rbacUser });
+        const issued = await c.login('admin', password).expect(200);
+        await get(c, 'estoque', issued).expect(403);
+    });
+
+    await t.test('RBAC usa o perfil atual e revoga a sessão apresentada por conta desativada', async (sub) => {
+        const c = await client(sub, User, { rbacUser: User });
+        const issued = await c.login('admin', password).expect(200);
+        const account = await User.findByPk(issued.body.user.id);
+        await get(c, 'estoque', issued).expect(200, { role: 'admin' });
+        try {
+            await account.update({ role: 'enfermagem' });
+            await get(c, 'estoque', issued).expect(403);
+            await get(c, 'triagem', issued).expect(200, { role: 'enfermagem' });
+            await account.update({ is_active: false });
+            await get(c, 'triagem', issued).expect(401);
+            assert.equal(await storedSession(User, issued), null);
+        } finally {
+            await account.update({ role: 'admin', is_active: true });
+        }
+        await get(c, 'estoque', issued).expect(401);
+    });
+
+    await t.test('escrita exige autenticação, permissão e CSRF e ignora identidade fornecida pelo cliente', async (sub) => {
+        const c = await client(sub, User, { rbacUser: User });
+        const route = 'rbac-test/estoque/admin';
+        const admin = await c.login('admin', password).expect(200);
+        const receptionist = await c.login('recepcao', password).expect(200);
+        await c.http.post(`/api/auth/${route}`)
+            .set('Origin', c.config.origin).set('X-CSRF-Token', admin.body.csrfToken)
+            .send({ role: 'admin', userId: admin.body.user.id }).expect(401);
+        await post(c, route, receptionist)
+            .query({ role: 'admin', userId: admin.body.user.id, permission: 'estoque.itens.atualizar' })
+            .set('X-Role', 'admin').set('X-User-Id', admin.body.user.id)
+            .send({ role: 'admin', userId: admin.body.user.id, permissions: ['estoque.itens.atualizar'] })
+            .expect(403).expect(({ body }) => assert.equal(body.error.code, 'PERMISSION_DENIED'));
+        await post(c, route, admin).unset('X-CSRF-Token')
+            .expect(403).expect(({ body }) => assert.equal(body.error.code, 'CSRF_REJECTED'));
+        await post(c, route, admin).set('X-CSRF-Token', receptionist.body.csrfToken)
+            .expect(403).expect(({ body }) => assert.equal(body.error.code, 'CSRF_REJECTED'));
+        await post(c, route, admin).set('Origin', 'https://outra.example.invalid')
+            .expect(403).expect(({ body }) => assert.equal(body.error.code, 'ORIGIN_REJECTED'));
+        await post(c, route, admin).expect(204);
+    });
+
+    await t.test('RBAC nega acesso quando falham a sessão ou a leitura da conta', async (sub) => {
+        const c = await client(sub, User, { rbacUser: User });
+        const issued = await c.login('admin', password).expect(200);
+        const storeFailure = await client(sub, User, {
+            rbacUser: User, schema: `ausente_${randomUUID().replaceAll('-', '')}`
+        });
+        const accountFailure = await client(sub, User, {
+            rbacUser: { async findByPk() { throw new Error('detalhe interno sintético'); } }
+        });
+        for (const failed of [storeFailure, accountFailure]) {
+            const res = await get(failed, 'estoque', issued).expect(503);
+            assert.deepEqual(res.body, { error: {
+                code: 'SESSION_UNAVAILABLE', message: 'O armazenamento de sessões está indisponível.'
+            } });
+            assert.equal(res.headers['set-cookie'], undefined);
+        }
+    });
+
+    await t.test('as rotas sintéticas de autorização não fazem parte da API real', async (sub) => {
+        const c = await client(sub, User);
+        const issued = await c.login('admin', password).expect(200);
+        await get(c, 'estoque', issued).expect(404);
     });
 }
 

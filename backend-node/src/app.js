@@ -1,6 +1,7 @@
 const express = require('express');
 const helmet = require('helmet');
 const { notFound, errorHandler } = require('./middlewares/errors');
+const { handleAuthStorageError } = require('./middlewares/auth');
 
 function createApp(authRouter) {
     const app = express();
@@ -23,6 +24,7 @@ function createApp(authRouter) {
     });
 
     app.use(notFound);
+    app.use(handleAuthStorageError);
     app.use(errorHandler);
     return app;
 }
