@@ -5,7 +5,7 @@ const {
     DatabaseConfigurationError,
     loadIsolatedDatabaseEnvironment
 } = require('../config/database');
-const { createSequelize } = require('./sequelize');
+const { createSequelize, assertDatabaseIdentity } = require('./sequelize');
 
 const targets = {
     development: Object.freeze({
@@ -40,20 +40,6 @@ function validateMigrationCommand(environment, command, name) {
         }
     } else if (!['status', 'up'].includes(command) || name !== undefined) {
         throw new MigrationError('Informe status, up ou down com os argumentos previstos no README.');
-    }
-}
-
-async function assertDatabaseIdentity(sequelize, target) {
-    const identity = await sequelize.query(`
-        SELECT current_database() AS database, session_user AS login_role,
-               current_user AS active_role, rolsuper
-        FROM pg_catalog.pg_roles
-        WHERE rolname = current_user
-    `, { type: QueryTypes.SELECT, plain: true });
-
-    if (!identity || identity.database !== target.database || identity.login_role !== target.username
-            || identity.active_role !== target.username || identity.rolsuper) {
-        throw new MigrationError('A identidade efetiva da conexão PostgreSQL diverge da configuração esperada.');
     }
 }
 

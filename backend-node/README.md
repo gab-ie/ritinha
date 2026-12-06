@@ -25,7 +25,7 @@ Para o PostgreSQL local, o modelo define `DB_HOST`, `DB_PORT`, `DB_NAME=rita_dev
 | --- | --- |
 | `npm start` | Inicia a API HTTP local. |
 | `npm run dev` | Inicia a API e reinicia o processo quando o Node.js detecta alterações nos arquivos observados. |
-| `npm test` | Executa os testes de configuração, HTTP, executor e modelo sem conexão com o PostgreSQL. |
+| `npm test` | Testa configuração, HTTP, executor, modelo, senhas e leitura do terminal sem conexão com o PostgreSQL. |
 | `npm run test:integration` | Executa os testes Sequelize somente contra o PostgreSQL de teste. |
 | `npm audit` | Consulta vulnerabilidades conhecidas nas dependências. |
 
@@ -35,9 +35,11 @@ Em sessões restritas do Codex, o runner padrão pode receber `spawn EPERM` ao c
 
 ## Testes de integração PostgreSQL
 
-Em `backend-node/.env.test`, configure as mesmas cinco variáveis `DB_*` para `DB_NAME=rita_test` e `DB_USER=rita_test_app`, com a senha da conta de aplicação de teste. O runner lê somente esse arquivo. Ele recusa valores herdados divergentes em `DB_*` e nos equivalentes `PG*`, assim como opções herdadas do driver que alteram a sessão. Mantenha `.env.test` fora do Git.
+Em `backend-node/.env.test`, configure as mesmas cinco variáveis `DB_*` para `DB_NAME=rita_test` e `DB_USER=rita_test_app`, com a senha da conta de aplicação de teste. A conexão recusa valores herdados divergentes em `DB_*` e nos equivalentes `PG*`, assim como opções herdadas do driver que alteram a sessão. Mantenha `.env.test` fora do Git.
 
 Execute `npm run test:integration` a partir de `backend-node/`. O banco de teste deve estar acessível e a conta deve ter `CONNECT` no banco e `USAGE` no esquema `public`, sem `CREATE` no banco ou nesse esquema e sem atributos administrativos. A suíte autentica o Sequelize, verifica a identidade e os privilégios efetivos com consultas de leitura e encerra o pool. Falhas de configuração ou conexão fazem o comando falhar.
+
+A suíte de provisionamento incluída nesse comando usa também `.env.migrations.test` para criar e remover um esquema exclusivo por execução. O provisionamento e a disputa entre transações utilizam a conta `rita_test_app` nesse esquema, com dados sintéticos. A tabela oficial pode estar ausente ou já conter contas.
 
 ## Estrutura
 
@@ -167,12 +169,29 @@ Cada conta exige um único `role`, sem padrão. O `CHECK` aceita `recepcao`, `en
 
 `defineUser(sequelize)` recebe a instância de conexão. As consultas padrão e o escopo `public` selecionam uma lista explícita de campos. Para entregar um usuário ao consumidor, use `user.toPublic()` ou a serialização JSON da instância. Ambas aplicam essa lista mesmo logo após `User.create()`, quando o hash ainda pode estar em memória. `dataValues`, `get({ plain: true })` e consultas sem escopo podem conter dados internos.
 
+### Política de senhas
+
+O serviço em `src/services/passwords.js` aceita de **15 a 128 pontos de código Unicode**, inclusive espaços nas extremidades. Preserva o texto exato e dispensa regras de composição. Um emoji pode ocupar mais de uma unidade UTF-16 e um caractere visual pode conter vários pontos de código. O serviço rejeita entradas fora dos limites e sequências Unicode inválidas.
+
+O backend usa `argon2@0.45.2` em CommonJS. Cada geração usa Argon2id versão 19, 19.456 KiB de memória, duas iterações, paralelismo 1 e um salt aleatório de 16 bytes gerado pela biblioteca. O banco recebe a representação PHC com os parâmetros, salt e hash. A verificação retorna um booleano e aceita o perfil emitido nesta etapa. Uma futura mudança de parâmetros deve conservar a verificação dos hashes já emitidos. [Recomendação da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#argon2id) · [Biblioteca node-argon2](https://github.com/ranisalt/node-argon2)
+
+### Provisionar o primeiro administrador
+
+O comando local cria uma única conta administrativa ativa para iniciar a instalação. O futuro cadastro regular de profissionais usará convites individuais para que cada titular defina sua senha.
+
+1. Aplique previamente a migration `20261206000000-create-users.js` no ambiente escolhido usando o executor da seção **Migrations**. O comando de usuários exige que a tabela já exista.
+2. Em um terminal local privativo, entre em `backend-node/`. Para a instalação de desenvolvimento, execute `npm run users:bootstrap-admin -- development`. O destino `test` seleciona explicitamente o banco de teste. O único argumento é o ambiente.
+3. Confira o banco e a conta exibidos. O comando usa `.env` para `rita_dev_app` ou `.env.test` para `rita_test_app` e valida o banco, o usuário autenticado e o papel ativo. Informe nome completo, e-mail e, opcionalmente, username.
+4. Digite a senha e a confirmação nos dois prompts ocultos. Use um terminal com entrada e saída interativas e suporte à desativação do eco. O comando recusa redirecionamentos. A senha do administrador é informada apenas nos prompts. A confirmação de criação aparece após o commit no PostgreSQL.
+
+O comando verifica se já há administrador antes de pedir os dados. Após calcular o hash, repete a verificação em uma transação `READ COMMITTED` com bloqueio `SHARE ROW EXCLUSIVE` em `users`. Outras escritas aguardam até o fim dessa transação curta. Uma conta administrativa ativa ou inativa encerra o provisionamento. Uma colisão de identificador também interrompe a criação e preserva a conta existente. O comando encerra o pool e restaura o terminal ao sair.
+
 ### Decisões para as próximas etapas
 
 - Cada instalação atende uma única unidade de saúde. Multi-tenancy, gestão de múltiplas unidades e vínculos entre usuários e unidades ficam fora do escopo.
 - Registro profissional e UF serão tratados no gerenciamento de usuários, com finalidade exclusivamente cadastral, de identificação e de rastreabilidade assistencial. Verificação de habilitação, diplomas e regularidade junto aos conselhos, assim como gestão de recursos humanos, ficam fora do escopo do Rita.
 - O cadastro de profissionais usará convites temporários, individuais e de uso único para o titular definir sua senha. Contas sem credenciais permanecerão inativas. A ativação exigirá um convite vigente e uma conta sem desativação administrativa. Revogar o convite ou desativar a conta impedirá a ativação por esse convite. O mecanismo de entrega será definido posteriormente.
-- Endpoints de usuários, login, hashing Argon2id, provisionamento do administrador, sessões, convites e recuperação de senha ficam para etapas futuras. A autorização será aplicada pelo backend. Esta etapa registra apenas o perfil de acesso, sem tabelas de papéis, associações ou permissões personalizadas.
+- Endpoints de usuários, login HTTP, sessões, convites, recuperação de senha e autorização por perfil ficam para etapas futuras.
 
 ## Dependências
 
