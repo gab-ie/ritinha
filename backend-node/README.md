@@ -25,7 +25,7 @@ Para o PostgreSQL local, o modelo define `DB_HOST`, `DB_PORT`, `DB_NAME=rita_dev
 | --- | --- |
 | `npm start` | Inicia a API HTTP local. |
 | `npm run dev` | Inicia a API e reinicia o processo quando o Node.js detecta alterações nos arquivos observados. |
-| `npm test` | Executa os testes de configuração e HTTP com `node --test`, independentemente do PostgreSQL. |
+| `npm test` | Executa os testes de configuração, HTTP, executor e modelo sem conexão com o PostgreSQL. |
 | `npm run test:integration` | Executa os testes Sequelize somente contra o PostgreSQL de teste. |
 | `npm audit` | Consulta vulnerabilidades conhecidas nas dependências. |
 
@@ -51,6 +51,7 @@ Execute `npm run test:integration` a partir de `backend-node/`. O banco de teste
 | `src/database/migrate.js` | Executa os comandos de migrations como um processo separado do Express. |
 | `src/database/migrations.js` | Valida o destino, configura o Umzug e protege o histórico. |
 | `migrations/` | Recebe os arquivos oficiais de migrations em CommonJS. |
+| `src/models/user.js` | Define o modelo Sequelize `User` e suas projeções públicas. |
 | `src/middlewares/errors.js` | Padroniza erros HTTP e delega falhas após o envio dos cabeçalhos. |
 | `tests/http.test.js` | Verifica respostas HTTP, cabeçalhos de segurança e tratamento de falhas. |
 | `tests/env.test.js` | Verifica os valores aceitos, rejeitados e padrão da configuração. |
@@ -112,7 +113,7 @@ Execute em `backend-node/` com as dependências de desenvolvimento instaladas.
 | `npm run migrations:test:status` | Lista as migrations aplicadas e pendentes em `rita_test`, em modo somente leitura. |
 | `npm run migrations:test:up` | Aplica as migrations oficiais pendentes em `rita_test`. |
 | `npm run migrations:test:down -- <arquivo.js>` | Reverte a última migration aplicada em teste, desde que o nome completo corresponda. |
-| `npm run test:migrations` | Aplica e reverte uma migration de teste com tabela e histórico exclusivos no `rita_test`. |
+| `npm run test:migrations` | Testa o executor e aplica e reverte a migration de usuários em esquema exclusivo de `rita_test`, com dados sintéticos e históricos próprios. |
 
 Use nomes cronológicos em `migrations/`, como `AAAAMMDDHHMMSS-descricao.js`. Exporte `up` e `down` e use o `context` recebido como QueryInterface. Passe a transação do Sequelize a cada operação de estrutura quando o PostgreSQL permitir. Conceda à aplicação, na própria migration, somente os privilégios necessários sobre os objetos criados. A fixture de teste fica em `tests/fixtures/migrations/` e é carregada só pela suíte de migrations. [Contexto e ordem dos arquivos no Umzug](https://github.com/sequelize/umzug/tree/v3.8.3#modifying-the-parameters-passed-to-your-migration-methods)
 
@@ -155,6 +156,23 @@ GRANT USAGE ON SCHEMA public TO rita_test_app;
 ```
 
 Mantenha os papéis independentes e reserve a criação de objetos ao migrator. Os privilégios sobre tabelas e sequências são concedidos por objeto, conforme a necessidade de cada migration. Em uma instalação existente, revise as permissões e os privilégios padrão antes de usar o executor. [Privilégios no PostgreSQL](https://www.postgresql.org/docs/18/ddl-priv.html)
+
+## Usuários
+
+A primeira migration de negócio cria `public.users`. O PostgreSQL gera o UUID com `gen_random_uuid()`. O nome completo é obrigatório e deve conter ao menos um caractere que não seja espaço em branco. Os dois timestamps usam `TIMESTAMPTZ` e recebem a hora da transação na criação. O Sequelize mantém `updated_at` nas atualizações pelo modelo. Em um `UPDATE` direto, cabe ao chamador atualizar essa coluna.
+
+Um gatilho converte e-mail e username para minúsculas e remove espaços em branco das extremidades antes de verificar a unicidade. O e-mail admite até 254 caracteres e exige uma parte de cada lado de um único `@`. O username admite até 64 caracteres, deve ter conteúdo quando informado e reserva `@` para e-mails. Várias contas podem ter username `NULL`. Ambos os identificadores continuam reservados enquanto constarem de uma conta, inclusive inativa. A política de alteração e reutilização fica para o gerenciamento de usuários.
+
+Cada conta exige um único `role`, sem padrão. O `CHECK` aceita `recepcao`, `enfermagem`, `medico` e `admin`. Contas começam inativas. A ativação exige `password_hash` e todo hash informado deve conter algum caractere além de espaço em branco. A conta de aplicação de cada ambiente recebe somente `SELECT`, `INSERT` e `UPDATE` na tabela. O histórico de migrations é privativo do migrator.
+
+`defineUser(sequelize)` recebe a instância de conexão. As consultas padrão e o escopo `public` selecionam uma lista explícita de campos. Para entregar um usuário ao consumidor, use `user.toPublic()` ou a serialização JSON da instância. Ambas aplicam essa lista mesmo logo após `User.create()`, quando o hash ainda pode estar em memória. `dataValues`, `get({ plain: true })` e consultas sem escopo podem conter dados internos.
+
+### Decisões para as próximas etapas
+
+- Cada instalação atende uma única unidade de saúde. Multi-tenancy, gestão de múltiplas unidades e vínculos entre usuários e unidades ficam fora do escopo.
+- Registro profissional e UF serão tratados no gerenciamento de usuários, com finalidade exclusivamente cadastral, de identificação e de rastreabilidade assistencial. Verificação de habilitação, diplomas e regularidade junto aos conselhos, assim como gestão de recursos humanos, ficam fora do escopo do Rita.
+- O cadastro de profissionais usará convites temporários, individuais e de uso único para o titular definir sua senha. Contas sem credenciais permanecerão inativas. A ativação exigirá um convite vigente e uma conta sem desativação administrativa. Revogar o convite ou desativar a conta impedirá a ativação por esse convite. O mecanismo de entrega será definido posteriormente.
+- Endpoints de usuários, login, hashing Argon2id, provisionamento do administrador, sessões, convites e recuperação de senha ficam para etapas futuras. A autorização será aplicada pelo backend. Esta etapa registra apenas o perfil de acesso, sem tabelas de papéis, associações ou permissões personalizadas.
 
 ## Dependências
 
