@@ -29,7 +29,11 @@ function defineUser(sequelize) {
         is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
         password_hash: { type: DataTypes.TEXT, allowNull: true },
         created_at: { type: DataTypes.DATE, allowNull: false, defaultValue: literal('CURRENT_TIMESTAMP') },
-        updated_at: { type: DataTypes.DATE, allowNull: false, defaultValue: literal('CURRENT_TIMESTAMP') }
+        updated_at: { type: DataTypes.DATE, allowNull: false, defaultValue: literal('CURRENT_TIMESTAMP') },
+        disabled_at: { type: DataTypes.DATE, allowNull: true },
+        professional_council: { type: DataTypes.STRING(16), allowNull: true },
+        professional_registration: { type: DataTypes.STRING(40), allowNull: true },
+        professional_state: { type: DataTypes.STRING(2), allowNull: true }
     }, {
         sequelize,
         modelName: 'User',

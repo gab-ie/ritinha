@@ -30,15 +30,15 @@ export function AdminUnavailable({ title, recordName, back, backLabel = 'Voltar 
   </>;
 }
 
-export function AdminForm({ title, description, back, submitLabel = 'Salvar cadastro', preview, children }) {
+export function AdminForm({ title, description, back, submitLabel = 'Salvar cadastro', preview, onSubmit, pending, children }) {
   const Wrapper = preview ? 'div' : 'form';
   return <>
     <AdminHeading title={title} description={description} />
-    <Wrapper className="admin-form" onSubmit={preview ? undefined : event => event.preventDefault()}>
-      <fieldset className="admin-form-fields" disabled={preview} aria-label={title}>{children}</fieldset>
+    <Wrapper className="admin-form" onSubmit={preview ? undefined : onSubmit ?? (event => event.preventDefault())} aria-busy={pending}>
+      <fieldset className="admin-form-fields" disabled={preview || pending} aria-label={title}>{children}</fieldset>
       <div className="form-actions">
         <Button to={back} variant="outline">Voltar à listagem</Button>
-        <Button type={preview ? 'button' : 'submit'} disabled>{submitLabel}</Button>
+        <Button type={preview ? 'button' : 'submit'} disabled={preview || pending || !onSubmit}>{pending ? 'Salvando…' : submitLabel}</Button>
       </div>
     </Wrapper>
   </>;

@@ -150,6 +150,20 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
     });
   }
 
+  async function requestUsers(path, { method = 'GET', body, signal } = {}) {
+    if (snapshot.status !== 'authenticated' || sessionClock(session, clock()).expired) {
+      if (snapshot.status === 'authenticated') expire();
+      throw Object.assign(new Error(expiredMessage), { status: 401 });
+    }
+    const { csrfToken } = session;
+    try {
+      return await api.users(path, { method, body, signal, csrfToken: method === 'GET' ? undefined : csrfToken });
+    } catch (error) {
+      if (error.status === 401 && session?.csrfToken === csrfToken) expire();
+      throw error;
+    }
+  }
+
   return {
     subscribe(notify) {
       listeners.add(notify);
@@ -160,6 +174,7 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
     login,
     logout,
     renew,
+    requestUsers,
     tick() {
       if (snapshot.status === 'authenticated') showSession({ renewing: snapshot.renewing, message: snapshot.message });
       else if (snapshot.retryInSeconds) updateLoginRestriction();

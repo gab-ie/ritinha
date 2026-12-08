@@ -179,7 +179,7 @@ O backend usa `argon2@0.45.2` em CommonJS. Cada geração usa Argon2id versão 1
 
 O comando local cria uma única conta administrativa ativa para iniciar a instalação. O futuro cadastro regular de profissionais usará convites individuais para que cada titular defina sua senha.
 
-1. Aplique previamente a migration `20261206000000-create-users.js` no ambiente escolhido usando o executor da seção **Migrations**. O comando de usuários exige que a tabela já exista.
+1. Aplique previamente as migrations oficiais no ambiente escolhido usando o executor da seção **Migrations**. O comando de usuários exige a tabela com o esquema atual.
 2. Em um terminal local privativo, entre em `backend-node/`. Para a instalação de desenvolvimento, execute `npm run users:bootstrap-admin -- development`. O destino `test` seleciona explicitamente o banco de teste. O único argumento é o ambiente.
 3. Confira o banco e a conta exibidos. O comando usa `.env` para `rita_dev_app` ou `.env.test` para `rita_test_app` e valida o banco, o usuário autenticado e o papel ativo. Informe nome completo, e-mail e, opcionalmente, username.
 4. Digite a senha e a confirmação nos dois prompts ocultos. Use um terminal com entrada e saída interativas e suporte à desativação do eco. O comando recusa redirecionamentos. A senha do administrador é informada apenas nos prompts. A confirmação de criação aparece após o commit no PostgreSQL.
@@ -189,9 +189,8 @@ O comando verifica se já há administrador antes de pedir os dados. Após calcu
 ### Decisões para as próximas etapas
 
 - Cada instalação atende uma única unidade de saúde. Multi-tenancy, gestão de múltiplas unidades e vínculos entre usuários e unidades ficam fora do escopo.
-- Registro profissional e UF serão tratados no gerenciamento de usuários, com finalidade exclusivamente cadastral, de identificação e de rastreabilidade assistencial. Verificação de habilitação, diplomas e regularidade junto aos conselhos, assim como gestão de recursos humanos, ficam fora do escopo do Rita.
-- O cadastro de profissionais usará convites temporários, individuais e de uso único para o titular definir sua senha. Contas sem credenciais permanecerão inativas. A ativação exigirá um convite vigente e uma conta sem desativação administrativa. Revogar o convite ou desativar a conta impedirá a ativação por esse convite. O mecanismo de entrega será definido posteriormente.
-- Gerenciamento de usuários, convites, recuperação de senha e autorização por perfil ficam para etapas futuras.
+- O registro profissional tem finalidade cadastral, de identificação e de rastreabilidade assistencial. Verificação de habilitação, diplomas e regularidade junto aos conselhos, assim como gestão de recursos humanos, ficam fora do escopo do Rita.
+- As contas de profissionais começam aguardando ativação. A próxima etapa de credenciais prevê um comando local específico com digitação sem eco e auditoria. Um código individual de ativação permanece como opção futura.
 
 ## Autenticação e sessões
 
@@ -261,7 +260,20 @@ router.post('/itens', authenticate, requirePermission('estoque.itens.criar'), re
 
 A ausência de sessão válida retorna `401 SESSION_REQUIRED`. Uma operação sem permissão explicitamente concedida retorna `403 PERMISSION_DENIED`. Falhas de leitura da sessão ou da conta retornam `503 SESSION_UNAVAILABLE`. As rotas reais atuais de consulta, atividade e logout usam a autenticação compartilhada, e as escritas de sessão usam CSRF. As permissões de negócio só são exercitadas por rotas montadas na suíte de testes.
 
-### Requisitos da futura gestão de usuários
+### Gestão cadastral de usuários
+
+A migration `20261208000000-add-user-management.js` acrescenta `disabled_at`, conselho, número, UF e a tabela de auditoria `user_admin_events`. As contas inativas anteriores recebem o momento da classificação como marcador de desativação administrativa. A data histórica não é inferida. Os dados das contas ativas são preservados. A situação retornada pela API é `pending`, `active` ou `disabled`. O registro profissional pode ser nulo ou conter conselho, número e UF. O número permanece textual, com zeros e sufixos.
+
+| Operação | Dados aceitos |
+| --- | --- |
+| `GET /api/users` | `q` com até 120 caracteres, `role`, `status`, `page` de 1 a 10.000 e `limit` de 1 a 50. Por padrão, página 1 e 20 registros. A resposta tem `items`, `page`, `limit` e `total`, em ordem de nome e UUID. |
+| `GET /api/users/:id` | UUID da conta. A resposta usa os mesmos campos cadastrais dos itens da listagem. |
+| `POST /api/users` | `fullName`, `email`, `username` opcional, `role` operacional e `professionalRegistration` opcional, com `council`, `number` e `state`. Retorna `201` e o cadastro aguardando ativação. |
+| `PATCH /api/users/:id` | `fullName` e/ou `professionalRegistration`, que pode ser nulo para remover o trio. Retorna `200` com o cadastro. |
+
+As operações usam as permissões existentes de consulta, criação e atualização cadastral. As escritas exigem origem e CSRF e verificam novamente a conta responsável e a sessão dentro da transação. Criação e edição efetiva gravam um evento na mesma transação com os UUIDs, operação, data e detalhes mínimos. A aplicação pode inserir somente as colunas necessárias, e a leitura e alterações dos eventos ficam fora de seus privilégios.
+
+### Próximas operações de gestão de usuários
 
 - Revogar as sessões afetadas por mudanças de senha, perfil ou situação da conta na mesma transação da alteração.
 - Impedir elevação indevida e autoconcessão de privilégios, inclusive na criação de contas. Proteger o último administrador ativo contra desativação ou rebaixamento, inclusive sob operações concorrentes.

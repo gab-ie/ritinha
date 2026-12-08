@@ -5,7 +5,8 @@ import { NursingOverview, TriageQueue, TriageForm, TriageHistory } from '../page
 import { MedicalOverview, MedicalQueue, MedicalHistory } from '../pages/Medical';
 import { MedicalRecord } from '../pages/MedicalRecord';
 import { AdminOverview, AdminList, Reports } from '../pages/Admin';
-import { ItemDetails, ItemForm, SupplierForm, UserForm } from '../pages/AdminForms';
+import { ItemDetails, ItemForm, SupplierForm } from '../pages/AdminForms';
+import { UserForm, UserList } from '../pages/AdminUsers';
 import { NewMovement } from '../pages/AdminMovement';
 import { adminCreatePaths, adminListPaths, adminPreviewPaths, adminRecordPaths, receptionPaths, nursingPaths, medicalPaths } from './navigation';
 
@@ -31,11 +32,10 @@ export const routes = [
   { path: adminListPaths.estoque, profile: 'admin', render: () => <AdminList kind="estoque" />, menu: { label: 'Estoque', icon: 'package' } },
   { path: adminListPaths.movimentacoes, profile: 'admin', render: () => <AdminList kind="movimentacoes" />, menu: { label: 'Movimentações', icon: 'arrow-left-right' } },
   { path: adminListPaths.fornecedores, profile: 'admin', render: () => <AdminList kind="fornecedores" />, menu: { label: 'Fornecedores', icon: 'truck' } },
-  { path: adminListPaths.usuarios, profile: 'admin', render: () => <AdminList kind="usuarios" />, menu: { label: 'Usuários', icon: 'users' } },
+  { path: adminListPaths.usuarios, profile: 'admin', render: () => <UserList />, menu: { label: 'Usuários', icon: 'users' } },
   { path: '/admin/relatorios', profile: 'admin', render: () => <Reports />, menu: { label: 'Relatórios', icon: 'chart-no-axes-column' } },
   { path: adminCreatePaths.usuarios, profile: 'admin', activePath: adminListPaths.usuarios, render: () => <UserForm /> },
   { path: adminRecordPaths.editUser, profile: 'admin', activePath: adminListPaths.usuarios, render: () => <UserForm editing /> },
-  { path: adminPreviewPaths.editUser, profile: 'admin', activePath: adminListPaths.usuarios, render: () => <UserForm editing preview /> },
   { path: adminCreatePaths.estoque, profile: 'admin', activePath: adminListPaths.estoque, render: () => <ItemForm /> },
   { path: adminRecordPaths.item, profile: 'admin', activePath: adminListPaths.estoque, render: () => <ItemDetails /> },
   { path: adminPreviewPaths.item, profile: 'admin', activePath: adminListPaths.estoque, render: () => <ItemDetails preview /> },

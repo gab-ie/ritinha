@@ -34,6 +34,10 @@ Abra `/` e entre por e-mail ou username. O perfil retornado pela API encaminha a
 
 Os testes unitários da sessão podem ser executados com `node --test tests/session-controller.test.js`. Se o ambiente impedir a criação de subprocessos, execute `node --test --test-isolation=none tests/session-controller.test.js`. Use contas sintéticas em `rita_test` para verificar os quatro perfis e acelerar os testes de prazo. A verificação manual de desenvolvimento usa apenas a conta existente.
 
+### Usuários
+
+Com as migrations atuais aplicadas no backend, entre como administrador e abra **Usuários**. Busque por nome, username ou e-mail, selecione os filtros desejados e use **Aplicar filtros**. O cadastro cria uma conta aguardando ativação. Na edição, altere o nome completo ou o registro profissional. E-mail, username, perfil e situação são exibidos para consulta. A ativação assistida será implementada posteriormente.
+
 ### Telas sem integração de dados
 
 | Tela | Prévia sem registro | Rota dependente de registro |
@@ -46,7 +50,6 @@ Os testes unitários da sessão podem ser executados com `node --test tests/sess
 | Detalhes do item | `/admin/estoque/detalhes` | `/admin/estoque/:itemId` |
 | Editar item | `/admin/estoque/editar` | `/admin/estoque/:itemId/editar` |
 | Editar fornecedor | `/admin/fornecedores/editar` | `/admin/fornecedores/:fornecedorId/editar` |
-| Editar usuário | `/admin/usuarios/editar` | `/admin/usuarios/:userId/editar` |
 
 A rota `/admin/movimentacoes/nova` permite revisar os quatro tipos. Para abrir um deles diretamente, acrescente `?tipo=entrada`, `?tipo=saida`, `?tipo=transferencia` ou `?tipo=ajuste`.
 

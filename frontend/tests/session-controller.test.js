@@ -172,3 +172,32 @@ test('logout sem confirmação oculta a sessão e permite nova tentativa após r
   assert.equal(snapshot(reloaded).status, 'unauthenticated');
   assert.equal(options.logoutIntent.read(), false);
 });
+
+test('gestão de usuários usa o cookie de mesma origem e envia o CSRF somente nas escritas', async (t) => {
+  const { api, controller } = fixture();
+  api.users = authApi.users;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [] }));
+  await assert.rejects(() => controller.requestUsers(''), { status: 401 });
+  assert.equal(fetch.mock.callCount(), 0);
+  await controller.check();
+  await controller.requestUsers('?role=medico&status=pending');
+  await controller.requestUsers('/id', { method: 'PATCH', body: { fullName: 'Nome sintético' } });
+  const [get, patch] = fetch.mock.calls.map((call) => call.arguments);
+  assert.equal(get[0], '/api/users?role=medico&status=pending');
+  assert.equal(get[1].credentials, 'same-origin');
+  assert.equal(get[1].headers['X-CSRF-Token'], undefined);
+  assert.equal(patch[0], '/api/users/id');
+  assert.equal(patch[1].headers['X-CSRF-Token'], 'a'.repeat(43));
+  assert.deepEqual(JSON.parse(patch[1].body), { fullName: 'Nome sintético' });
+});
+
+test('gestão de usuários preserva a sessão ao receber 403 e encerra o acesso ao receber 401', async () => {
+  const { api, controller } = fixture();
+  await controller.check();
+  api.users = async () => { throw failure(403); };
+  await assert.rejects(() => controller.requestUsers(''), { status: 403 });
+  assert.equal(snapshot(controller).status, 'authenticated');
+  api.users = async () => { throw failure(401); };
+  await assert.rejects(() => controller.requestUsers(''), { status: 401 });
+  assert.equal(snapshot(controller).status, 'unauthenticated');
+});

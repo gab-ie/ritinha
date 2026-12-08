@@ -3,6 +3,7 @@ const { readAuthConfig } = require('./config/auth');
 const { validateIsolatedDatabaseEnvironment } = require('./config/database');
 const { assertDatabaseIdentity, createSequelize, getApplicationTarget } = require('./database/sequelize');
 const { createAuthRouter } = require('./http/auth');
+const { createUsersRouter } = require('./http/users');
 const { defineUser } = require('./models/user');
 const { createSessions, SessionStoreError } = require('./services/sessions');
 
@@ -47,7 +48,8 @@ function start() {
         return auth;
     }
 
-    const app = createApp(createAuthRouter({ config: authConfig, getAuthContext }));
+    const http = { config: authConfig, getAuthContext };
+    const app = createApp(createAuthRouter(http), createUsersRouter(http));
     const signals = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
     const stop = () => server.close();
     const server = app.listen(config.port, config.host, (error) => {

@@ -24,14 +24,14 @@ function createSessions(sequelize, config, { schema = 'public', clock } = {}) {
         }
     }
 
-    async function find(secret) {
+    async function find(secret, transaction) {
         if (!secret) return null;
         return query(`
             WITH moment AS MATERIALIZED (SELECT ${now} AS time)
             SELECT ${fields}, moment.time AS server_time
             FROM ${table} s CROSS JOIN moment
             WHERE s.token_hash = $key AND s.expires_at > moment.time
-        `, { key: sessionKey(secret), ...timing() }, { type: QueryTypes.SELECT, plain: true });
+        `, { key: sessionKey(secret), ...timing() }, { type: QueryTypes.SELECT, plain: true, transaction });
     }
 
     async function revoke(secret, transaction) {

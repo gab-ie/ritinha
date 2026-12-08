@@ -98,11 +98,12 @@ const lists = {
     title: 'Usuários', description: 'Gerenciamento de contas, perfis e acessos dos profissionais da unidade.',
     searchLabel: 'Profissional ou acesso', search: 'Buscar por nome, usuário ou e-mail',
     heading: 'Usuários cadastrados', info: 'Consulte profissionais, perfis atribuídos e situação de acesso.',
-    columns: ['Profissional', 'Usuário / e-mail', 'Perfil de acesso', 'Unidade', 'Situação', 'Ações'],
+    columns: ['Profissional', 'Usuário / e-mail', 'Perfil de acesso', 'Situação', 'Ações'],
     empty: 'Nenhum usuário cadastrado', emptyDescription: 'Os usuários e seus perfis de acesso serão exibidos aqui.', icon: 'users',
     action: 'Novo usuário',
     cells: row => [
-      row.nomeCompleto, row.login || row.email, optionLabel(profiles, row.perfil), row.unidade, optionLabel(accountStatuses, row.situacao),
+      row.fullName, row.username ? <>{row.username}<br />{row.email}</> : row.email,
+      optionLabel(profiles, row.role), optionLabel(accountStatuses, row.status),
       <AdminRecordLink path={adminRecordPaths.editUser} param="userId" id={row.id}>Editar</AdminRecordLink>,
     ],
   },
@@ -121,7 +122,7 @@ function PeriodField({ label, startName, endName }) {
   </div>;
 }
 
-function ListFields({ kind, locais, unidades, localidades, situacoes, origensDestinos }) {
+function ListFields({ kind, locais, localidades, situacoes, origensDestinos }) {
   if (kind === 'estoque') return <FormGrid columns={4}>
     <Field name="categoria" label="Categoria ou tipo de item" placeholder="Selecionar categoria" options={categories} />
     <Field name="localId" label="Localização física" placeholder="Selecionar localização" options={recordOptions(locais)} disabled={!locais.length} />
@@ -141,14 +142,13 @@ function ListFields({ kind, locais, unidades, localidades, situacoes, origensDes
     <Field name="localidadeId" label="Município / UF" placeholder="Selecionar localidade" options={localidades} disabled={!localidades.length} />
   </FormGrid>;
 
-  return <FormGrid>
+  return <FormGrid columns={2}>
     <Field name="perfil" label="Perfil de acesso" placeholder="Selecionar perfil" options={profiles} />
-    <Field name="unidadeId" label="Unidade de vínculo" placeholder="Selecionar unidade" options={recordOptions(unidades)} disabled={!unidades.length} />
     <Field name="situacao" label="Situação do acesso" placeholder="Todas as situações" options={accountStatuses} />
   </FormGrid>;
 }
 
-export function AdminList({ kind, registros = [], indicadores, locais = [], unidades = [], localidades = [], situacoes = [], origensDestinos = [], onFilter }) {
+export function AdminList({ kind, registros = [], indicadores, locais = [], localidades = [], situacoes = [], origensDestinos = [], onFilter, notice, pagination }) {
   const list = lists[kind];
 
   function filter(event) {
@@ -159,7 +159,7 @@ export function AdminList({ kind, registros = [], indicadores, locais = [], unid
   return <>
     <AdminHeading title={list.title} description={list.description} />
     <Card className="admin-filter-card">
-      <form className="admin-list-filters" onChange={filter} onSubmit={filter}>
+      <form className="admin-list-filters" onChange={kind === 'usuarios' ? undefined : filter} onSubmit={filter}>
         <div className="admin-search-row">
           <label className="field">
             <span>{list.searchLabel}</span>
@@ -170,12 +170,14 @@ export function AdminList({ kind, registros = [], indicadores, locais = [], unid
           </label>
           <Button icon="plus" to={adminCreatePaths[kind]}>{list.action}</Button>
         </div>
-        <ListFields kind={kind} locais={locais} unidades={unidades} localidades={localidades} situacoes={situacoes} origensDestinos={origensDestinos} />
+        <ListFields kind={kind} locais={locais} localidades={localidades} situacoes={situacoes} origensDestinos={origensDestinos} />
+        {kind === 'usuarios' && <Button type="submit" variant="outline" icon="filter">Aplicar filtros</Button>}
       </form>
     </Card>
     <Card title={list.heading} description={list.info} className="admin-list-card">
-      <AdminTable label={list.heading} columns={list.columns} icon={list.icon} title={list.empty} description={list.emptyDescription}
-        rows={registros.map(row => ({ id: row.id, cells: list.cells(row) }))} />
+      {notice ?? <AdminTable label={list.heading} columns={list.columns} icon={list.icon} title={list.empty} description={list.emptyDescription}
+        rows={registros.map(row => ({ id: row.id, cells: list.cells(row) }))} />}
+      {pagination}
     </Card>
     {list.summary && <Card title={list.summary} className="admin-summary-card">
       <Stats items={list.indicators.map(([key, title]) => ({ title, value: indicadores?.[key] }))} />

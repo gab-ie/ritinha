@@ -65,7 +65,7 @@ export function DataTable({ columns, children, empty, scrollLabel }) {
 }
 export function Field({
   label, name = label, hint, placeholder, type = 'text', options, required = false, multi = false,
-  readOnly = false, disabled = false, defaultValue, value, onChange, inputMode, min, step, pattern,
+  readOnly = false, disabled = false, defaultValue, value, onChange, inputMode, min, step, pattern, maxLength,
 }) {
   const id = useId();
   const common = { id, name, required, disabled: disabled || readOnly, defaultValue: value === undefined ? defaultValue : undefined, value, onChange };
@@ -75,7 +75,7 @@ export function Field({
       const { value, label: optionLabel } = typeof option === 'string' ? { value: option, label: option } : option;
       return <option key={value} value={value}>{optionLabel}</option>;
     })}</select><Glyph name="chevron-down" size={15}/></span>
-    : <input {...common} type={type} inputMode={inputMode} min={min} step={step} pattern={pattern} placeholder={placeholder || ''} />}
+    : <input {...common} type={type} inputMode={inputMode} min={min} step={step} pattern={pattern} maxLength={maxLength} placeholder={placeholder || ''} />}
   </label>;
 }
 export function Filters({ fields, search, action, actionTo, searchProps }) {

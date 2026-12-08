@@ -42,7 +42,6 @@ export const adminPreviewPaths = {
   item: `${adminListPaths.estoque}/detalhes`,
   editItem: `${adminListPaths.estoque}/editar`,
   editSupplier: `${adminListPaths.fornecedores}/editar`,
-  editUser: `${adminListPaths.usuarios}/editar`,
 };
 
 const patientsPath = '/recepcao/pacientes';

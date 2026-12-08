@@ -8,6 +8,7 @@ const { assertDatabaseIdentity, describeMigrationError, withMigrationDatabase } 
 const { defineUser } = require('../../src/models/user');
 const migrationName = '20261206000000-create-users.js';
 const migration = require(`../../migrations/${migrationName}`);
+const management = require('../../migrations/20261208000000-add-user-management');
 
 const publicFields = ['id', 'full_name', 'email', 'username', 'role', 'is_active', 'created_at', 'updated_at'];
 
@@ -51,7 +52,8 @@ async function verifyUsers(t, app, schema, history) {
             assert.equal(attribute.allowNull, !column.required);
         }
         assert.deepEqual(columns.map((column) => column.default_value),
-            ['gen_random_uuid()', null, null, null, null, 'false', null, 'CURRENT_TIMESTAMP', 'CURRENT_TIMESTAMP']);
+            ['gen_random_uuid()', null, null, null, null, 'false', null, 'CURRENT_TIMESTAMP', 'CURRENT_TIMESTAMP',
+                null, null, null, null]);
         assert.deepEqual(User.primaryKeyAttributes, ['id']);
         assert.deepEqual(await select(`SELECT pg_get_constraintdef(oid) AS definition FROM pg_catalog.pg_constraint
             WHERE conrelid = $table::regclass AND contype = 'p'`, { table }), [{ definition: 'PRIMARY KEY (id)' }]);
@@ -172,7 +174,12 @@ test('Umzug aplica e reverte a migration de usuários em esquema exclusivo de ri
                 await sequelize.query(`GRANT USAGE ON SCHEMA ${schema} TO ${context.quoteIdentifier(target.applicationUser)}`);
                 assert.deepEqual(await run('up', options), [migrationName]);
                 assert.deepEqual(await run('status', options), { executed: [migrationName], pending: [] });
-                await verifyUsers(t, app, schema, history);
+                await management.up({ context }, schema);
+                try {
+                    await verifyUsers(t, app, schema, history);
+                } finally {
+                    await management.down({ context }, schema);
+                }
                 assert.deepEqual(await run('down', { ...options, name: migrationName }), [migrationName]);
                 assert.equal(await context.tableExists({ schema, tableName: 'users' }), false);
                 assert.deepEqual(await run('status', options), { executed: [], pending: [migrationName] });

@@ -9,6 +9,7 @@ const { defineUser } = require('../../src/models/user');
 const { hashPassword, verifyPassword } = require('../../src/services/passwords');
 const { provisionFirstAdmin, BootstrapError } = require('../../src/services/bootstrap-admin');
 const migration = require('../../migrations/20261206000000-create-users');
+const management = require('../../migrations/20261208000000-add-user-management');
 
 async function verifyProvisioning(t, User) {
     const password = `sintética ${randomUUID()}`;
@@ -79,7 +80,7 @@ async function verifyProvisioning(t, User) {
     await t.test('administrador ativo ou inativo impede uma nova execução', async () => {
         await assert.rejects(() => create(), /Já existe uma conta administrativa/);
         const admin = await User.findOne({ where: { role: 'admin' } });
-        await admin.update({ is_active: false });
+        await admin.update({ is_active: false, disabled_at: new Date() });
         await assert.rejects(() => create(), /Já existe uma conta administrativa/);
         assert.equal((await admin.reload()).is_active, false);
         assert.equal(await User.count(), 2);
@@ -95,13 +96,18 @@ test('provisionamento usa a conta de aplicação em esquema exclusivo de rita_te
             await sequelize.query(`GRANT USAGE ON SCHEMA ${schema} TO ${context.quoteIdentifier(target.applicationUser)}`);
             await migration.up({ context }, schema);
             try {
-                let pool;
-                await withApplicationDatabase('test', async (app) => {
-                    pool = app.sequelize;
-                    assert.equal(app.target.username, 'rita_test_app');
-                    await verifyProvisioning(t, defineUser(pool).schema(schema));
-                });
-                await assert.rejects(() => pool.authenticate(), /closed/i);
+                await management.up({ context }, schema);
+                try {
+                    let pool;
+                    await withApplicationDatabase('test', async (app) => {
+                        pool = app.sequelize;
+                        assert.equal(app.target.username, 'rita_test_app');
+                        await verifyProvisioning(t, defineUser(pool).schema(schema));
+                    });
+                    await assert.rejects(() => pool.authenticate(), /closed/i);
+                } finally {
+                    await management.down({ context }, schema);
+                }
             } finally {
                 await migration.down({ context }, schema);
             }

@@ -19,6 +19,7 @@ const { createSessions } = require('../../src/services/sessions');
 const { createRbacTestRouter } = require('../fixtures/rbac-router');
 const usersMigration = require('../../migrations/20261206000000-create-users');
 const sessionsMigration = require('../../migrations/20261206010000-create-auth-sessions');
+const management = require('../../migrations/20261208000000-add-user-management');
 
 const MINUTE = 60_000;
 const START = Date.UTC(2026, 0, 1);
@@ -209,10 +210,10 @@ async function verifyAuth(t, User) {
         const c = await client(sub, User);
         const session = await c.login('recepcao', password).expect(200);
         const account = await User.findByPk(session.body.user.id);
-        await account.update({ is_active: false });
+        await account.update({ is_active: false, disabled_at: new Date() });
         await c.http.get('/api/auth/session').set('Cookie', cookie(session)).expect(401);
         assert.equal(await storedSession(User, session), null);
-        await account.update({ is_active: true });
+        await account.update({ is_active: true, disabled_at: null });
         await c.http.get('/api/auth/session').set('Cookie', cookie(session)).expect(401);
     });
 
@@ -405,11 +406,11 @@ async function verifyRbac(t, User, password) {
             await account.update({ role: 'enfermagem' });
             await get(c, 'estoque', issued).expect(403);
             await get(c, 'triagem', issued).expect(200, { role: 'enfermagem' });
-            await account.update({ is_active: false });
+            await account.update({ is_active: false, disabled_at: new Date() });
             await get(c, 'triagem', issued).expect(401);
             assert.equal(await storedSession(User, issued), null);
         } finally {
-            await account.update({ role: 'admin', is_active: true });
+            await account.update({ role: 'admin', is_active: true, disabled_at: null });
         }
         await get(c, 'estoque', issued).expect(401);
     });
@@ -472,9 +473,14 @@ test('API de autenticação usa exclusivamente um esquema descartável em rita_t
             try {
                 await sessionsMigration.up({ context }, schema);
                 try {
-                    await withApplicationDatabase('test', async ({ sequelize: app }) => {
-                        await verifyAuth(t, defineUser(app).schema(schema));
-                    });
+                    await management.up({ context }, schema);
+                    try {
+                        await withApplicationDatabase('test', async ({ sequelize: app }) => {
+                            await verifyAuth(t, defineUser(app).schema(schema));
+                        });
+                    } finally {
+                        await management.down({ context }, schema);
+                    }
                 } finally {
                     await sessionsMigration.down({ context }, schema);
                 }

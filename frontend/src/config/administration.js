@@ -30,7 +30,9 @@ export const registrationStatuses = [
 ];
 
 export const accountStatuses = [
-  { value: 'ativa', label: 'Ativa' }, { value: 'inativa', label: 'Inativa' },
+  { value: 'pending', label: 'Aguardando ativação' },
+  { value: 'active', label: 'Ativa' },
+  { value: 'disabled', label: 'Desativada administrativamente' },
 ];
 
 export const states = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');

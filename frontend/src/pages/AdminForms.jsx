@@ -1,7 +1,7 @@
 import { useParams } from 'react-router';
 import { Button, Card, Field, FormGrid } from '../components/UI';
 import { AdminForm, AdminHeading, AdminRecordLink, AdminTable, AdminUnavailable } from '../components/AdminUI';
-import { accountStatuses, categories, optionLabel, profiles, recordOptions, registrationStatuses, states, stockControls } from '../config/administration';
+import { categories, optionLabel, recordOptions, registrationStatuses, stockControls } from '../config/administration';
 import { adminCreatePaths, adminListPaths, adminRecordPaths } from '../config/navigation';
 
 function matchesRecord(record, id) {
@@ -118,50 +118,6 @@ export function SupplierForm({ fornecedor, editing = false, preview = false }) {
         <Field name="numeroComplemento" label="Número / complemento" placeholder="Informar número e complemento" defaultValue={fornecedor?.numeroComplemento} />
         <Field name="municipioUf" label="Município / UF" placeholder="Informar município e UF" defaultValue={fornecedor?.municipioUf} />
       </FormGrid>
-    </Card>
-  </AdminForm>;
-}
-
-export function UserForm({ usuario, unidades = [], editing = false, preview = false }) {
-  const { userId } = useParams();
-  const title = editing ? 'Editar usuário' : 'Cadastrar usuário';
-  const back = adminListPaths.usuarios;
-
-  if (editing && !preview && !matchesRecord(usuario, userId)) {
-    return <AdminUnavailable title={title} recordName="Usuário" back={back} />;
-  }
-
-  return <AdminForm title={title} back={back} description={editing
-    ? 'Atualize os dados, o vínculo e o perfil da conta.' : 'Identificação, vínculo institucional e perfil de acesso.'}
-    submitLabel={editing ? 'Salvar alterações' : 'Salvar cadastro'} preview={preview}>
-    <Card title="Dados do usuário" description={editing ? 'Consulte e atualize as informações cadastrais.' : 'Identificação da conta individual.'}>
-      <FormGrid columns={2}>
-        <Field name="nomeCompleto" label="Nome completo" placeholder="Informar nome completo" defaultValue={usuario?.nomeCompleto} />
-        <Field name="email" label="E-mail institucional" type="email" placeholder="Informar endereço de e-mail" defaultValue={usuario?.email} />
-        <Field name="login" label="Identificação do usuário" placeholder="Informar identificador ou login" defaultValue={usuario?.login} />
-        <Field name="situacao" label="Situação da conta" placeholder="Selecionar situação" options={accountStatuses} defaultValue={usuario?.situacao} />
-      </FormGrid>
-    </Card>
-    <Card title="Vínculo e permissões" description="Atribua o perfil de acordo com as atividades do profissional.">
-      <FormGrid columns={2}>
-        <Field name="unidadeId" label="Unidade de saúde" placeholder="Selecionar unidade" options={recordOptions(unidades)}
-          defaultValue={usuario?.unidadeId} disabled={!unidades.length} />
-        <Field name="perfil" label="Perfil de acesso" placeholder="Selecionar perfil" options={profiles} defaultValue={usuario?.perfil} />
-        <Field name="registroProfissional" label="Registro profissional (quando aplicável)" placeholder="Informar conselho e número" defaultValue={usuario?.registroProfissional} />
-        <Field name="ufRegistro" label="UF do registro (quando aplicável)" placeholder="Selecionar UF" options={states} defaultValue={usuario?.ufRegistro} />
-      </FormGrid>
-    </Card>
-    <Card title={editing ? 'Segurança e acesso' : 'Acesso à conta'} description={editing
-      ? 'Recuperação de acesso da conta individual.' : 'Credenciais individuais e ativação segura.'}>
-      <p className="admin-form-note">{editing
-        ? 'A redefinição deve ser concluída pelo titular da conta, por um link seguro.'
-        : 'O usuário deverá definir sua própria senha no fluxo de ativação da conta.'}</p>
-      <div className="field">
-        <span className="field-label">{editing ? 'Redefinição de senha' : 'Convite de ativação'}</span>
-        <Button className="admin-form-account-action" variant={editing ? 'soft' : 'outline'} disabled>
-          {editing ? 'Enviar link de redefinição' : 'Enviar convite após cadastrar'}
-        </Button>
-      </div>
     </Card>
   </AdminForm>;
 }
