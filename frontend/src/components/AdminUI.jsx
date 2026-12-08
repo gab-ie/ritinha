@@ -1,12 +1,8 @@
 import { generatePath } from 'react-router';
 import { Button, Card, DataTable, Empty, PageHead } from './UI';
 
-export function AdminHeading({ title, description, form = false }) {
-  return <PageHead title={title} description={description} kicker={false}
-    action={!form && <div className="admin-professional">
-      <span aria-hidden="true" className="admin-avatar" />
-      <span><strong aria-hidden="true">—</strong><small>Administrador</small></span>
-    </div>} />;
+export function AdminHeading({ title, description }) {
+  return <PageHead title={title} description={description} kicker={false} />;
 }
 
 export function AdminTable({ label, columns, rows = [], title, description, icon = null }) {
@@ -26,7 +22,7 @@ export function AdminRecordLink({ path, param, id, children }) {
 
 export function AdminUnavailable({ title, recordName, back, backLabel = 'Voltar à listagem' }) {
   return <>
-    <AdminHeading title={title} form />
+    <AdminHeading title={title} />
     <Card>
       <Empty icon={null} title={`${recordName} não encontrado`} description="Volte à listagem para selecionar um registro." />
       <Button variant="outline" to={back}>{backLabel}</Button>
@@ -37,7 +33,7 @@ export function AdminUnavailable({ title, recordName, back, backLabel = 'Voltar 
 export function AdminForm({ title, description, back, submitLabel = 'Salvar cadastro', preview, children }) {
   const Wrapper = preview ? 'div' : 'form';
   return <>
-    <AdminHeading title={title} description={description} form />
+    <AdminHeading title={title} description={description} />
     <Wrapper className="admin-form" onSubmit={preview ? undefined : event => event.preventDefault()}>
       <fieldset className="admin-form-fields" disabled={preview} aria-label={title}>{children}</fieldset>
       <div className="form-actions">

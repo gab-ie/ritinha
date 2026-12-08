@@ -13,11 +13,28 @@ npm run lint
 npm run build
 ```
 
-O Vite mostra o endereço local ao iniciar. O build gera `dist/`. Use `npm run preview` para conferir essa saída localmente.
+O Vite escuta em **http://127.0.0.1:5173** e encerra se a porta estiver ocupada. Ele encaminha `/api` a `http://127.0.0.1:3000`, preservando a origem enviada pelo navegador e os cookies da resposta. O build gera `dist/`.
 
-## Prévia visual
+No backend, configure manualmente `AUTH_ORIGIN=http://127.0.0.1:5173` no arquivo local da aplicação e reinicie o Express com `npm start` em `backend-node/`. Use exatamente o endereço `127.0.0.1` no navegador, pois `localhost` gera outra origem. Use o banco de desenvolvimento já migrado e uma conta ativa existente. Em instalação nova, siga a preparação descrita no [README do backend](../backend-node/README.md#autenticação-e-sessões).
 
-Em desenvolvimento, abra `/` e use o seletor de setor. Os painéis também abrem em `/recepcao`, `/enfermagem`, `/medico` e `/admin`.
+## Sessão e navegação
+
+Abra `/` e entre por e-mail ou username. O perfil retornado pela API encaminha ao setor `/recepcao`, `/enfermagem`, `/medico` ou `/admin`. A proteção das rotas React complementa as verificações do backend. Uma URL de outro setor exibe acesso negado. Uma URL inexistente continua exibindo a página 404.
+
+- `GET /api/auth/session` restaura a sessão ao carregar e revalida ao voltar para a aba, sem renovar. A interface oculta os painéis enquanto aguarda validação e em caso de expiração, revogação ou falha da API.
+- O aviso usa os prazos e o relógio retornados pela API. Antes do aviso, cliques e digitação podem acionar renovação, no máximo uma vez por minuto. Quando o aviso aparece, a renovação exige **Continuar sessão**. Uma consulta, timer ou movimento do mouse não prorroga o prazo. O limite absoluto pode impedir nova renovação.
+- **Sair** revoga a sessão pelo endpoint com CSRF. A tela se fecha já na tentativa. Se a resposta não confirmar a saída, a aplicação oferece nova tentativa e pode recompor o CSRF consultando a API sem restaurar o acesso local. Somente um indicador de saída pendente fica no `sessionStorage` da aba para preservar esse bloqueio após recarregar. Se o navegador bloquear o armazenamento, o indicador dura até recarregar. Senha, cookie e token CSRF ficam fora do armazenamento web. O cookie HttpOnly é enviado pelo navegador.
+
+### Validação manual local
+
+1. Com os dois processos iniciados, abra o frontend pelo endereço acima. Tente credenciais incorretas e verifique a mensagem genérica e o campo de senha limpo. Em seguida, entre com uma conta ativa e confira nome e perfil no cabeçalho ou no menu lateral.
+2. Recarregue a página. A sessão válida deve ser recuperada. Abra diretamente uma URL de outro setor e confira a mensagem de acesso negado. Volte ao seu setor pelo botão da página.
+3. Sem clicar ou digitar, aguarde o aviso. A contagem é exibida cinco minutos antes do prazo efetivo. Teste **Continuar sessão** e confirme que o prazo só muda depois da resposta da API. Para verificar expiração, deixe a sessão chegar ao prazo sem interação.
+4. Clique em **Sair** e tente voltar ao setor. O frontend deve pedir novo login. Para verificar falha de logout em ambiente de teste, pare a API antes de sair. O setor deve desaparecer. Reinicie a API e use **Tentar sair novamente**.
+
+Os testes unitários da sessão podem ser executados com `node --test tests/session-controller.test.js`. Se o ambiente impedir a criação de subprocessos, execute `node --test --test-isolation=none tests/session-controller.test.js`. Use contas sintéticas em `rita_test` para verificar os quatro perfis e acelerar os testes de prazo. A verificação manual de desenvolvimento usa apenas a conta existente.
+
+### Telas sem integração de dados
 
 | Tela | Prévia sem registro | Rota dependente de registro |
 | --- | --- | --- |
@@ -35,6 +52,6 @@ A rota `/admin/movimentacoes/nova` permite revisar os quatro tipos. Para abrir u
 
 ## Integração e hospedagem
 
-A interface está pronta para revisão visual. As listagens exibem estados vazios e as rotas dependentes de registros exibem indisponibilidade enquanto a API estiver ausente. O seletor de desenvolvimento serve para navegação visual. Sessão, autorização, consulta e persistência de dados serão integradas à futura API.
+Os módulos de negócio mantêm os estados vazios e as telas dependentes de registro continuam indicando indisponibilidade até que suas APIs sejam integradas. O retorno à aba pode remontar a tela protegida enquanto a sessão é validada. A etapa não recupera rascunhos.
 
-Na futura hospedagem, configure o servidor para entregar `index.html` ao abrir ou recarregar rotas da aplicação. Preserve as respostas próprias dos arquivos estáticos e de `/api`. O React Router apresenta a página de endereço inexistente para caminhos da aplicação sem correspondência.
+Na futura hospedagem, sirva frontend e `/api` pela mesma origem HTTPS, com a origem pública exata em `AUTH_ORIGIN`. Configure o servidor para entregar `index.html` ao abrir ou recarregar rotas da aplicação e preserve as respostas próprias dos arquivos estáticos e de `/api`. O proxy desta configuração atende ao servidor de desenvolvimento.

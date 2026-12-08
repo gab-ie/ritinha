@@ -1,8 +1,12 @@
 ﻿import { useEffect, useRef } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { Layout } from './components/Layout';
 import { Button, Card, PageHead } from './components/UI';
 import { routes } from './config/routes';
+import { sectors } from './config/navigation';
+import { AuthProvider } from './auth/AuthProvider';
+import { AuthStatus } from './auth/AuthStatus';
+import { useAuth } from './auth/context';
 
 function NotFound() {
   const page = useRef(null);
@@ -16,24 +20,35 @@ function NotFound() {
   </main>;
 }
 
+function AppRoute({ definition }) {
+  const { state } = useAuth();
+  const { path, profile, render, activePath, topbarTitle } = definition;
+  if (state.status === 'unauthenticated') return profile ? <Navigate to="/" replace /> : render();
+  if (state.status !== 'authenticated') return <AuthStatus />;
+  if (!profile) return <Navigate to={sectors[state.user.role].start} replace />;
+  if (state.user.role !== profile) return <AuthStatus denied />;
+
+  return <Layout
+    key={profile}
+    sector={profile}
+    items={routes.filter(route => route.profile === profile && route.menu)}
+    activePath={activePath ?? path}
+    topbarTitle={topbarTitle}
+  >
+    {render()}
+  </Layout>;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        {routes.map(({ path, profile, render, activePath, topbarTitle }) => (
-          <Route key={path} path={path} element={profile ? (
-            <Layout
-              sector={profile}
-              items={routes.filter(route => route.profile === profile && route.menu)}
-              activePath={activePath ?? path}
-              topbarTitle={topbarTitle}
-            >
-              {render()}
-            </Layout>
-          ) : render()} />
-        ))}
-        <Route path="*" element={<NotFound />} />
-      </Routes>
+      <AuthProvider>
+        <Routes>
+          {routes.map(definition => <Route key={definition.path} path={definition.path}
+            element={<AppRoute definition={definition} />} />)}
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </AuthProvider>
     </BrowserRouter>
   );
 }

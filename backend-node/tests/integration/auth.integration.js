@@ -4,6 +4,7 @@ const { once } = require('node:events');
 const { createServer } = require('node:http');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
+const argon2 = require('argon2');
 const express = require('express');
 const { QueryTypes } = require('sequelize');
 const request = require('supertest');
@@ -169,6 +170,27 @@ async function verifyAuth(t, User) {
         await c.login('medico', password).expect(200);
         c.advance(MINUTE);
         await c.login('admin', password).expect(200);
+    });
+
+    await t.test('tentativas da mesma conta durante a pausa recebem 429 sem Argon2 nem prorrogação', async (sub) => {
+        const verify = sub.mock.method(argon2, 'verify');
+        const c = await client(sub, User);
+        for (let i = 0; i < 5; i++) {
+            await c.login('recepcao', password + '!').expect(401);
+        }
+        assert.equal(verify.mock.callCount(), 5);
+
+        await c.login(' RECEPCAO@Example.Invalid ', password).expect(429).expect('Retry-After', '60')
+            .expect(({ headers }) => assert.equal(headers['set-cookie'], undefined));
+        c.advance(30_000);
+        await c.login('recepcao', password + '!').expect(429).expect('Retry-After', '30');
+        c.advance(29_999);
+        await c.login('recepcao', password).expect(429).expect('Retry-After', '1');
+        assert.equal(verify.mock.callCount(), 5);
+
+        c.advance(1);
+        await c.login('recepcao', password).expect(200);
+        assert.equal(verify.mock.callCount(), 6);
     });
 
     await t.test('rodízio de identificadores e cabeçalhos encaminhados não evita o limite por origem', async (sub) => {

@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { authApi } from '../src/auth/api.js';
+import { createSessionController } from '../src/auth/session-controller.js';
+
+function fixture() {
+  let now = 0;
+  let pendingLogout = false;
+  const iso = (ms) => new Date(ms).toISOString();
+  const response = (expires = 180_000, absolute = 600_000, warning = 120_000) => ({
+    user: { full_name: 'Pessoa sintética', role: 'recepcao', is_active: true },
+    session: { expiresAt: iso(expires), absoluteExpiresAt: iso(absolute), warningAt: iso(warning), serverTime: iso(now) },
+    csrfToken: 'a'.repeat(43),
+  });
+  const api = { session: async () => response(), login: async () => response(), activity: async () => response(), logout: async () => {} };
+  const options = {
+    clock: () => ({ wall: now, monotonic: now }),
+    logoutIntent: { read: () => pendingLogout, write: (value) => { pendingLogout = value; } },
+  };
+  const controller = createSessionController(api, options);
+  return { api, controller, options, response, advance: (ms) => { now += ms; } };
+}
+
+const failure = (status, retryAfter) => Object.assign(new Error('falha sintética'), { status, retryAfter });
+const snapshot = (controller) => controller.getSnapshot();
+
+test('somente uma sessão válida com perfil conhecido abre conteúdo', async () => {
+  const { api, controller, response } = fixture();
+  assert.equal(snapshot(controller).status, 'checking');
+  api.session = async () => ({ ...response(), user: { role: 'constructor' } });
+  await controller.check();
+  assert.equal(snapshot(controller).status, 'unavailable');
+  api.session = async () => response();
+  await controller.check();
+  assert.equal(snapshot(controller).status, 'authenticated');
+  assert.deepEqual(snapshot(controller).user, { name: 'Pessoa sintética', role: 'recepcao' });
+  assert.equal(Object.hasOwn(snapshot(controller), 'csrfToken'), false);
+});
+
+test('login distingue 401, 403, 429 e indisponibilidade e bloqueia duplicação', async () => {
+  const { api, controller, response } = fixture();
+  api.session = async () => { throw failure(401); };
+  await controller.check();
+  for (const [status, message] of [[401, /inválidos/], [403, /recusou/], [429, /Muitas tentativas/], [503, /indisponível/]]) {
+    api.login = async () => { throw failure(status); };
+    await controller.login({});
+    assert.match(snapshot(controller).message, message);
+    assert.equal(snapshot(controller).status, status === 503 ? 'unavailable' : 'unauthenticated');
+  }
+  await controller.check();
+  const result = Promise.withResolvers();
+  let requests = 0;
+  api.login = () => { requests++; return result.promise; };
+  const login = controller.login({});
+  controller.login({});
+  result.resolve(response());
+  await login;
+  assert.equal(requests, 1);
+});
+
+test('429 bloqueia novos envios até o prazo do Retry-After, sem reiniciar a contagem', async (t) => {
+  const { api, controller, response, advance } = fixture();
+  api.session = async () => { throw failure(401); };
+  api.login = authApi.login;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => fetch.mock.callCount() === 0
+    ? new Response(null, { status: 429, headers: { 'Retry-After': '60' } })
+    : Response.json(response()));
+  await controller.check();
+  await controller.login({});
+  assert.equal(snapshot(controller).retryInSeconds, 60);
+  await controller.login({});
+  assert.equal(fetch.mock.callCount(), 1);
+
+  advance(30_000);
+  controller.tick();
+  assert.equal(snapshot(controller).retryInSeconds, 30);
+  advance(29_999);
+  controller.resume();
+  assert.equal(snapshot(controller).retryInSeconds, 1);
+  await controller.login({});
+  assert.equal(fetch.mock.callCount(), 1);
+
+  advance(1);
+  controller.tick();
+  assert.equal(snapshot(controller).retryInSeconds, undefined);
+  await controller.login({});
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(snapshot(controller).status, 'authenticated');
+});
+
+test('consulta de visibilidade e timer não renovam e a atividade respeita aviso, frequência e confirmação', async () => {
+  const { api, controller, response, advance } = fixture();
+  let renewals = 0;
+  let reads = 0;
+  api.session = async () => { reads++; return response(); };
+  api.activity = async () => { renewals++; return response(); };
+  await controller.check();
+  controller.suspend();
+  assert.equal(snapshot(controller).status, 'checking');
+  await controller.resume();
+  assert.equal(reads, 2);
+  advance(59_000);
+  await controller.renew(false);
+  assert.equal(renewals, 0);
+  advance(1000);
+  await controller.renew(false);
+  await controller.renew(false);
+  assert.equal(renewals, 1);
+  advance(60_000);
+  controller.tick();
+  assert.equal(snapshot(controller).timing.warning, true);
+  await controller.renew(false);
+  assert.equal(renewals, 1);
+
+  const result = Promise.withResolvers();
+  api.activity = () => { renewals++; return result.promise; };
+  const renewing = controller.renew();
+  assert.equal(snapshot(controller).renewing, true);
+  assert.equal(snapshot(controller).timing.warning, true);
+  result.resolve(response(300_000, 600_000, 240_000));
+  await renewing;
+  assert.equal(renewals, 2);
+  assert.equal(snapshot(controller).timing.warning, false);
+});
+
+test('prazo absoluto impede renovar e bloqueia a volta de aba suspensa expirada', async () => {
+  const { api, controller, response, advance } = fixture();
+  api.session = async () => response(180_000, 180_000, 120_000);
+  await controller.check();
+  const time = snapshot(controller).timing;
+  assert.equal(time.canRenew, false);
+  api.activity = () => assert.fail('O cliente não deve renovar no limite absoluto.');
+  await controller.renew();
+  controller.suspend();
+  advance(180_000);
+  api.session = () => assert.fail('A sessão local expirada não deve ser restaurada na volta da aba.');
+  await controller.resume();
+  assert.equal(snapshot(controller).status, 'unauthenticated');
+});
+
+test('resposta tardia de renovação não pode reabrir sessão após expiração ou logout', async () => {
+  for (const reason of ['expiry', 'logout']) {
+    const { api, controller, response, advance } = fixture();
+    await controller.check();
+    const result = Promise.withResolvers();
+    api.activity = () => result.promise;
+    const renewing = controller.renew();
+    if (reason === 'logout') await controller.logout();
+    else {
+      advance(180_000);
+      controller.tick();
+    }
+    result.resolve(response(300_000, 600_000, 240_000));
+    await renewing;
+    assert.equal(snapshot(controller).status, 'unauthenticated');
+  }
+});
+
+test('logout sem confirmação oculta a sessão e permite nova tentativa após recarregar', async () => {
+  const { api, controller, options } = fixture();
+  await controller.check();
+  api.logout = async () => { throw failure(503); };
+  await controller.logout();
+  assert.equal(snapshot(controller).status, 'unavailable');
+  assert.equal(snapshot(controller).retry, 'logout');
+  const reloaded = createSessionController(api, options);
+  assert.equal(snapshot(reloaded).retry, 'logout');
+  let tokenSent;
+  api.logout = async (token) => { tokenSent = token; };
+  await reloaded.logout();
+  assert.equal(tokenSent, 'a'.repeat(43));
+  assert.equal(snapshot(reloaded).status, 'unauthenticated');
+  assert.equal(options.logoutIntent.read(), false);
+});
