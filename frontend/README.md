@@ -36,7 +36,9 @@ Os testes unitários da sessão podem ser executados com `node --test tests/sess
 
 ### Usuários
 
-Com as migrations atuais aplicadas no backend, entre como administrador e abra **Usuários**. Busque por nome, username ou e-mail, selecione os filtros desejados e use **Aplicar filtros**. O cadastro cria uma conta aguardando ativação. Na edição, altere o nome completo ou o registro profissional. E-mail, username, perfil e situação são exibidos para consulta. A ativação assistida será implementada posteriormente.
+Com as migrations atuais aplicadas no backend, entre como administrador e abra **Usuários**. Busque por nome, username ou e-mail, selecione os filtros desejados e use **Aplicar filtros**. O cadastro cria uma conta aguardando ativação. Na edição cadastral, altere o nome ou o registro profissional.
+
+Em uma conta operacional, o painel **Perfil e situação** permite confirmar uma mudança de perfil, desativar a conta ou reabrir a ativação. Uma mudança encerra as sessões da conta. A reabertura limpa a senha antiga e volta à situação de espera. Para ativar, siga o procedimento local no README do backend.
 
 ### Telas sem integração de dados
 

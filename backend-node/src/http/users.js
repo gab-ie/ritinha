@@ -1,7 +1,7 @@
 const express = require('express');
 const { createAuthMiddleware, reject } = require('../middlewares/auth');
 const { requirePermission } = require('../middlewares/authorization');
-const { listUsers, getUser, writeUser, UserManagementError } = require('../services/user-management');
+const { listUsers, getUser, writeUser, changeRole, changeStatus, UserManagementError } = require('../services/user-management');
 
 function createUsersRouter({ config, getAuthContext }) {
     const router = express.Router();
@@ -13,10 +13,10 @@ function createUsersRouter({ config, getAuthContext }) {
         return parseJson(req, res, next);
     }
 
-    function write(permission, creating) {
+    function write(permission, operation, creating = false) {
         return [requirePermission(permission), requireCsrf, requireJson, async (req, res) => {
             const { User } = await getAuthContext();
-            const user = await writeUser(User, res.locals.auth, permission, req.body, creating ? undefined : req.params.id);
+            const user = await operation(User, res.locals.auth, permission, req.body, req.params.id);
             if (creating) res.location('/api/users/' + user.id);
             res.status(creating ? 201 : 200).json(user);
         }];
@@ -31,8 +31,10 @@ function createUsersRouter({ config, getAuthContext }) {
         const { User } = await getAuthContext();
         res.json(await getUser(User, req.params.id));
     });
-    router.post('/', ...write('usuarios.criar', true));
-    router.patch('/:id', ...write('usuarios.cadastro.atualizar', false));
+    router.post('/', ...write('usuarios.criar', writeUser, true));
+    router.patch('/:id', ...write('usuarios.cadastro.atualizar', writeUser));
+    router.patch('/:id/role', ...write('usuarios.perfil.atualizar', changeRole));
+    router.patch('/:id/status', ...write('usuarios.situacao.atualizar', changeStatus));
     router.use((error, req, res, next) => {
         if (!(error instanceof UserManagementError)) return next(error);
         return reject(res, error.status, error.code, error.message);

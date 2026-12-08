@@ -18,6 +18,7 @@ const expected = {
     ],
     admin: [
         'usuarios.consultar', 'usuarios.criar', 'usuarios.cadastro.atualizar',
+        'usuarios.perfil.atualizar', 'usuarios.situacao.atualizar', 'usuarios.ativacao.executar',
         'estoque.itens.consultar', 'estoque.itens.criar', 'estoque.itens.atualizar',
         'fornecedores.consultar', 'fornecedores.criar', 'fornecedores.atualizar',
         'estoque.movimentacoes.consultar', 'estoque.movimentacoes.entrada.registrar',

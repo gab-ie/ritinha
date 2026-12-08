@@ -10,6 +10,7 @@ const { hashPassword, verifyPassword } = require('../../src/services/passwords')
 const { provisionFirstAdmin, BootstrapError } = require('../../src/services/bootstrap-admin');
 const migration = require('../../migrations/20261206000000-create-users');
 const management = require('../../migrations/20261208000000-add-user-management');
+const access = require('../../migrations/20261208010000-add-user-access-management');
 
 async function verifyProvisioning(t, User) {
     const password = `sintética ${randomUUID()}`;
@@ -98,13 +99,18 @@ test('provisionamento usa a conta de aplicação em esquema exclusivo de rita_te
             try {
                 await management.up({ context }, schema);
                 try {
-                    let pool;
-                    await withApplicationDatabase('test', async (app) => {
-                        pool = app.sequelize;
-                        assert.equal(app.target.username, 'rita_test_app');
-                        await verifyProvisioning(t, defineUser(pool).schema(schema));
-                    });
-                    await assert.rejects(() => pool.authenticate(), /closed/i);
+                    await access.up({ context }, schema);
+                    try {
+                        let pool;
+                        await withApplicationDatabase('test', async (app) => {
+                            pool = app.sequelize;
+                            assert.equal(app.target.username, 'rita_test_app');
+                            await verifyProvisioning(t, defineUser(pool).schema(schema));
+                        });
+                        await assert.rejects(() => pool.authenticate(), /closed/i);
+                    } finally {
+                        await access.down({ context }, schema);
+                    }
                 } finally {
                     await management.down({ context }, schema);
                 }

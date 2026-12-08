@@ -9,6 +9,7 @@ const { defineUser } = require('../../src/models/user');
 const migrationName = '20261206000000-create-users.js';
 const migration = require(`../../migrations/${migrationName}`);
 const management = require('../../migrations/20261208000000-add-user-management');
+const access = require('../../migrations/20261208010000-add-user-access-management');
 
 const publicFields = ['id', 'full_name', 'email', 'username', 'role', 'is_active', 'created_at', 'updated_at'];
 
@@ -53,7 +54,7 @@ async function verifyUsers(t, app, schema, history) {
         }
         assert.deepEqual(columns.map((column) => column.default_value),
             ['gen_random_uuid()', null, null, null, null, 'false', null, 'CURRENT_TIMESTAMP', 'CURRENT_TIMESTAMP',
-                null, null, null, null]);
+                null, null, null, null, '0']);
         assert.deepEqual(User.primaryKeyAttributes, ['id']);
         assert.deepEqual(await select(`SELECT pg_get_constraintdef(oid) AS definition FROM pg_catalog.pg_constraint
             WHERE conrelid = $table::regclass AND contype = 'p'`, { table }), [{ definition: 'PRIMARY KEY (id)' }]);
@@ -176,7 +177,12 @@ test('Umzug aplica e reverte a migration de usuários em esquema exclusivo de ri
                 assert.deepEqual(await run('status', options), { executed: [migrationName], pending: [] });
                 await management.up({ context }, schema);
                 try {
-                    await verifyUsers(t, app, schema, history);
+                    await access.up({ context }, schema);
+                    try {
+                        await verifyUsers(t, app, schema, history);
+                    } finally {
+                        await access.down({ context }, schema);
+                    }
                 } finally {
                     await management.down({ context }, schema);
                 }

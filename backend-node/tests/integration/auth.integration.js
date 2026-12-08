@@ -20,6 +20,7 @@ const { createRbacTestRouter } = require('../fixtures/rbac-router');
 const usersMigration = require('../../migrations/20261206000000-create-users');
 const sessionsMigration = require('../../migrations/20261206010000-create-auth-sessions');
 const management = require('../../migrations/20261208000000-add-user-management');
+const access = require('../../migrations/20261208010000-add-user-access-management');
 
 const MINUTE = 60_000;
 const START = Date.UTC(2026, 0, 1);
@@ -475,9 +476,14 @@ test('API de autenticação usa exclusivamente um esquema descartável em rita_t
                 try {
                     await management.up({ context }, schema);
                     try {
-                        await withApplicationDatabase('test', async ({ sequelize: app }) => {
-                            await verifyAuth(t, defineUser(app).schema(schema));
-                        });
+                        await access.up({ context }, schema);
+                        try {
+                            await withApplicationDatabase('test', async ({ sequelize: app }) => {
+                                await verifyAuth(t, defineUser(app).schema(schema));
+                            });
+                        } finally {
+                            await access.down({ context }, schema);
+                        }
                     } finally {
                         await management.down({ context }, schema);
                     }

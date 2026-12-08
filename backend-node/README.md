@@ -190,7 +190,7 @@ O comando verifica se já há administrador antes de pedir os dados. Após calcu
 
 - Cada instalação atende uma única unidade de saúde. Multi-tenancy, gestão de múltiplas unidades e vínculos entre usuários e unidades ficam fora do escopo.
 - O registro profissional tem finalidade cadastral, de identificação e de rastreabilidade assistencial. Verificação de habilitação, diplomas e regularidade junto aos conselhos, assim como gestão de recursos humanos, ficam fora do escopo do Rita.
-- As contas de profissionais começam aguardando ativação. A próxima etapa de credenciais prevê um comando local específico com digitação sem eco e auditoria. Um código individual de ativação permanece como opção futura.
+- As contas de profissionais começam aguardando ativação. A ativação assistida usa um comando local com digitação sem eco e auditoria. Um código individual de ativação permanece como opção futura.
 
 ## Autenticação e sessões
 
@@ -216,7 +216,7 @@ A migration `20261206010000-create-auth-sessions.js` cria `public.auth_sessions`
 
 O backend usa o mesmo pool Sequelize para contas e sessões. O PostgreSQL fornece o relógio para a expiração. Somente o login insere uma sessão. Uma consulta faz leitura e a renovação bloqueia a linha, confere novamente o tempo e atualiza uma sessão existente. O logout remove a linha antes de confirmar sucesso. Essa separação evita a reinserção por uma renovação concorrente. A API usa queries parametrizadas e não cria tabelas ao iniciar. Indisponibilidade do armazenamento retorna `503 SESSION_UNAVAILABLE` sem recorrer a memória.
 
-Sessões válidas sobrevivem à reinicialização do servidor com o mesmo banco e cookie. O login remove até 256 linhas expiradas por vez usando o índice de prazo, sem temporizador nem pool adicional. Entre logins, linhas expiradas podem permanecer no banco, mas não autenticam. Cada consulta autenticada relê o perfil atual e remove a sessão apresentada se observar uma conta inativa. Mudanças de senha, perfil ou situação da conta deverão revogar todas as sessões afetadas **na mesma transação**. Nesta etapa, uma desativação seguida de reativação direta no banco pode passar sem ser observada pela API.
+Sessões válidas sobrevivem à reinicialização do servidor com o mesmo banco e cookie. O login remove até 256 linhas expiradas por vez usando o índice de prazo, sem temporizador nem pool adicional. Entre logins, linhas expiradas podem permanecer no banco, mas não autenticam. Mudanças de credencial, perfil ou situação pelo módulo revogam as sessões da conta afetada na mesma transação. O login calcula Argon2id antes de bloquear a conta e só grava a sessão se a identidade, o perfil, o estado, a revisão de acesso e o hash conferirem com a leitura anterior. Alterações diretas no banco ficam fora desse fluxo de revogação.
 
 ### Limitação de tentativas de login
 
@@ -270,14 +270,22 @@ A migration `20261208000000-add-user-management.js` acrescenta `disabled_at`, co
 | `GET /api/users/:id` | UUID da conta. A resposta usa os mesmos campos cadastrais dos itens da listagem. |
 | `POST /api/users` | `fullName`, `email`, `username` opcional, `role` operacional e `professionalRegistration` opcional, com `council`, `number` e `state`. Retorna `201` e o cadastro aguardando ativação. |
 | `PATCH /api/users/:id` | `fullName` e/ou `professionalRegistration`, que pode ser nulo para remover o trio. Retorna `200` com o cadastro. |
+| `PATCH /api/users/:id/role` | `role` igual a `recepcao`, `enfermagem` ou `medico`. Retorna `200` com o cadastro atual, inclusive quando o perfil já é o solicitado. |
+| `PATCH /api/users/:id/status` | `action` igual a `disable` ou `reopen_activation`. Desativar uma conta já desativada retorna `200` sem nova mudança. Reabrir exige conta desativada e remove a senha antiga. Uma reabertura incompatível retorna `409`. |
 
 As operações usam as permissões existentes de consulta, criação e atualização cadastral. As escritas exigem origem e CSRF e verificam novamente a conta responsável e a sessão dentro da transação. Criação e edição efetiva gravam um evento na mesma transação com os UUIDs, operação, data e detalhes mínimos. A aplicação pode inserir somente as colunas necessárias, e a leitura e alterações dos eventos ficam fora de seus privilégios.
 
-### Próximas operações de gestão de usuários
+As duas operações de acesso têm permissões próprias, recusam alvos administrativos e registram o perfil e a situação antes e depois. Repetir o perfil atual ou desativar novamente uma conta já desativada conserva as sessões e a auditoria. A migration `20261208010000-add-user-access-management.js` amplia as operações da auditoria e adiciona a revisão interna de acesso. A reversão é recusada se houver eventos novos, de modo a preservar o histórico.
 
-- Revogar as sessões afetadas por mudanças de senha, perfil ou situação da conta na mesma transação da alteração.
-- Impedir elevação indevida e autoconcessão de privilégios, inclusive na criação de contas. Proteger o último administrador ativo contra desativação ou rebaixamento, inclusive sob operações concorrentes.
-- Restringir campos editáveis por operação e registrar autor, conta afetada, alteração e momento de forma rastreável. Excluir conteúdo clínico, senhas, hashes, cookies e tokens dos diagnósticos.
+### Ativação assistida
+
+O comando `npm run users:activate -- development` é destinado ao ambiente acadêmico controlado com contas sintéticas. Aplique previamente as quatro migrations em desenvolvimento. Em `backend-node/`, abra um terminal interativo e execute o comando uma vez para cada conta pendente. Confira `rita_dev` e `rita_dev_app` no destino exibido. Para uma instalação de testes com esquema oficial e contas sintéticas próprios, use `npm run users:activate -- test` e confira `rita_test` e `rita_test_app`.
+
+1. Digite o e-mail ou username do administrador ativo e sua senha no prompt oculto.
+2. Informe o e-mail ou username da conta operacional, confira nome, e-mail, perfil e UUID e digite `ATIVAR` para confirmar.
+3. O titular da conta define e confirma uma senha individual nos prompts ocultos. Após a confirmação de sucesso, usa o login normal. A ativação não cria sessão.
+
+O comando recusa argumentos extras, entrada redirecionada e contas ativas, desativadas ou administrativas. A instituição deve confirmar presencialmente o titular da conta. Recuperação e redefinição de credenciais, convites, gestão da conta administrativa e consulta de auditoria pela interface continuam fora deste fluxo.
 
 A OWASP orienta menor privilégio, negação por padrão e verificação em cada requisição. Os arts. 6º e 46 da LGPD fundamentam a minimização e a proteção contra acesso não autorizado. A seção NGS1.03 da SBIS orienta a separação por perfil, operação e campo e o controle de mudanças de acesso. O projeto acadêmico mantém um perfil estático por conta, com gerenciamento dinâmico e múltiplos perfis fora do escopo. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) · [LGPD, arts. 6º e 46](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm) · [SBIS, PEP Clínica/Ambulatório v5.2, NGS1.03](https://sbis.org.br/certificacao/v5.2/Requisitos_Certificacao_SBIS_PEP_ClinicaAmbulatorio_V5.2.pdf#page=72)
 

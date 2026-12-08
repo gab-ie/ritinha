@@ -19,6 +19,9 @@ const initialUsers = require('../../migrations/20261206000000-create-users');
 const initialSessions = require('../../migrations/20261206010000-create-auth-sessions');
 const migrationName = '20261208000000-add-user-management.js';
 const management = require('../../migrations/' + migrationName);
+const accessName = '20261208010000-add-user-access-management.js';
+const access = require('../../migrations/' + accessName);
+const { verifyAccess } = require('../fixtures/user-access');
 
 const select = (db, sql, bind) => db.query(sql, { bind, type: QueryTypes.SELECT });
 const denied = (error) => error.original?.code === '42501';
@@ -37,7 +40,8 @@ async function api(User, schema) {
     const http = request(server);
     return {
         close: () => new Promise((resolve) => server.close(resolve)),
-        login: (identifier) => http.post('/api/auth/login').set('Origin', config.origin).send({ identifier, password }),
+        login: (identifier, value = password) => http.post('/api/auth/login').set('Origin', config.origin).send({ identifier, password: value }),
+        session: (auth) => http.get('/api/auth/session').set('Cookie', auth.headers['set-cookie'][0].split(';')[0]),
         send(method, path, auth, data) {
             const req = http[method]('/api/users' + path);
             if (auth) req.set('Cookie', auth.headers['set-cookie'][0].split(';')[0]);
@@ -206,6 +210,9 @@ test('gestão cadastral e migration complementar em esquema descartável de rita
         const options = { tableName, migrations: [{
             name: migrationName, up: (params) => management.up(params, schema), down: (params) => management.down(params, schema)
         }] };
+        const accessOptions = { tableName, migrations: [...options.migrations, {
+            name: accessName, up: (params) => access.up(params, schema), down: (params) => access.down(params, schema)
+        }] };
         await db.query('CREATE SCHEMA ' + schema);
         try {
             await db.query('GRANT USAGE ON SCHEMA ' + schema + ' TO ' + context.quoteIdentifier(target.applicationUser));
@@ -250,7 +257,15 @@ test('gestão cadastral e migration complementar em esquema descartável de rita
                                     await assert.rejects(() => app.query(sql, sql.includes('$data') ? { bind: { data: '{}' } } : {}), denied);
                                 }
                             });
-                            await verifyApi(t, { db, User: defineUser(app).schema(schema), schema, adminId });
+                            assert.deepEqual(await run('up', accessOptions), [accessName]);
+                            try {
+                                const User = defineUser(app).schema(schema);
+                                await verifyApi(t, { db, User, schema, adminId });
+                                await verifyAccess(t, { db, User, schema, adminId, password, api });
+                            } finally {
+                                await db.query('DELETE FROM ' + schema + ".user_admin_events WHERE operation NOT IN ('user_created', 'user_updated')");
+                                assert.deepEqual(await run('down', { ...accessOptions, name: accessName }), [accessName]);
+                            }
                         });
                     } finally {
                         await run('down', { ...options, name: migrationName });

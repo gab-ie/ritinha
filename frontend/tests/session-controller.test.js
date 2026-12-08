@@ -201,3 +201,21 @@ test('gestão de usuários preserva a sessão ao receber 403 e encerra o acesso 
   await assert.rejects(() => controller.requestUsers(''), { status: 401 });
   assert.equal(snapshot(controller).status, 'unauthenticated');
 });
+
+test('operações sensíveis enviam payloads distintos e um conflito conserva a sessão administrativa', async (t) => {
+  const { api, controller } = fixture();
+  api.users = authApi.users;
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: { code: 'USER_STATE_CONFLICT' } }, { status: 409 }));
+  await controller.check();
+  for (const [route, body] of [['role', { role: 'medico' }], ['status', { action: 'reopen_activation' }]]) {
+    await assert.rejects(() => controller.requestUsers('/id/' + route, { method: 'PATCH', body }),
+      { status: 409, code: 'USER_STATE_CONFLICT' });
+    const [path, options] = fetch.mock.calls.at(-1).arguments;
+    assert.equal(path, '/api/users/id/' + route);
+    assert.equal(options.method, 'PATCH');
+    assert.equal(options.headers['X-CSRF-Token'], 'a'.repeat(43));
+    assert.deepEqual(JSON.parse(options.body), body);
+  }
+  assert.equal(snapshot(controller).status, 'authenticated');
+});

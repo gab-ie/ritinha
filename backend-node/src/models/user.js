@@ -3,6 +3,7 @@ const { DataTypes, Model, literal } = require('sequelize');
 const publicFields = [
     'id', 'full_name', 'email', 'username', 'role', 'is_active', 'created_at', 'updated_at'
 ];
+const accessFields = [...publicFields, 'password_hash', 'access_revision'];
 
 function defineUser(sequelize) {
     class User extends Model {
@@ -33,7 +34,8 @@ function defineUser(sequelize) {
         disabled_at: { type: DataTypes.DATE, allowNull: true },
         professional_council: { type: DataTypes.STRING(16), allowNull: true },
         professional_registration: { type: DataTypes.STRING(40), allowNull: true },
-        professional_state: { type: DataTypes.STRING(2), allowNull: true }
+        professional_state: { type: DataTypes.STRING(2), allowNull: true },
+        access_revision: { type: DataTypes.BIGINT, allowNull: false, defaultValue: literal('0') }
     }, {
         sequelize,
         modelName: 'User',
@@ -45,7 +47,7 @@ function defineUser(sequelize) {
         defaultScope: { attributes: [...publicFields] },
         scopes: {
             public: { attributes: [...publicFields] },
-            authentication: { attributes: [...publicFields, 'password_hash'] }
+            authentication: { attributes: accessFields }
         },
         hooks: {
             beforeUpdate(user, options) {
@@ -57,4 +59,4 @@ function defineUser(sequelize) {
     return User;
 }
 
-module.exports = { defineUser };
+module.exports = { defineUser, accessFields };

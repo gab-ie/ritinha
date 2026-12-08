@@ -13,6 +13,7 @@
     "migrations:test:up": "node src/database/migrate.js test up",
     "migrations:test:down": "node src/database/migrate.js test down",
     "users:bootstrap-admin": "node src/cli/bootstrap-admin.js",
+    "users:activate": "node src/cli/activate-user.js",
     "start": "node --env-file-if-exists=.env src/server.js",
     "dev": "node --env-file-if-exists=.env --watch src/server.js"
   },

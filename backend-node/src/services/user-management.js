@@ -1,7 +1,8 @@
-const { Op, Transaction, literal } = require('sequelize');
+const { Op, literal } = require('sequelize');
 const { hasPermission } = require('../config/permissions');
+const { accountStatus, accountTransaction, findAccount, operationalRoles, sameAccess, validIdentifier } = require('./accounts');
+const { isSupportedHash, verifyPassword } = require('./passwords');
 
-const operationalRoles = ['recepcao', 'enfermagem', 'medico'];
 const states = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
 const fields = [
     'id', 'full_name', 'email', 'username', 'role', 'is_active', 'disabled_at',
@@ -78,7 +79,7 @@ function accountId(value) {
 function view(user) {
     return {
         id: user.id, fullName: user.full_name, email: user.email, username: user.username,
-        role: user.role, status: user.is_active ? 'active' : user.disabled_at ? 'disabled' : 'pending',
+        role: user.role, status: accountStatus(user),
         professionalRegistration: user.professional_council ? {
             council: user.professional_council, number: user.professional_registration, state: user.professional_state
         } : null,
@@ -132,37 +133,44 @@ async function getUser(User, id) {
     return view(user);
 }
 
+function withHttpActor(User, auth, permission, targetId, work) {
+    const actorId = auth.user.id;
+    return accountTransaction(User, targetId ? [actorId, targetId] : [actorId], fields, async (locked, transaction) => {
+        const actor = locked.find(user => user.id === actorId);
+        if (!actor?.is_active || (await auth.sessions.find(auth.secret, transaction))?.user_id !== actorId) {
+            throw new UserManagementError(401, 'SESSION_REQUIRED', 'Autentique-se novamente para continuar.');
+        }
+        if (!hasPermission(actor.role, permission)) {
+            throw new UserManagementError(403, 'PERMISSION_DENIED', 'Você não tem permissão para esta operação.');
+        }
+        const target = locked.find(user => user.id === targetId);
+        if (targetId && !target) throw notFound();
+        return work(actorId, target, transaction);
+    });
+}
+
+function recordEvent(User, actorId, userId, operation, details, transaction) {
+    const db = User.sequelize;
+    const generator = db.getQueryInterface().queryGenerator;
+    const audit = generator.quoteTable({ schema: User.getTableName().schema, tableName: 'user_admin_events' });
+    return db.query('INSERT INTO ' + audit + ' (actor_id, user_id, operation, details) VALUES ($actor, $user, $operation, $details::jsonb)', {
+        bind: { actor: actorId, user: userId, operation, details: JSON.stringify(details) }, transaction
+    });
+}
+
 async function writeUser(User, auth, permission, input, id) {
     const creating = id === undefined;
     const targetId = creating ? undefined : accountId(id);
     const data = userData(input, creating);
-    const actorId = auth.user.id;
-    const ids = creating ? [actorId] : [actorId, targetId];
-    const db = User.sequelize;
-    const generator = db.getQueryInterface().queryGenerator;
-    const audit = generator.quoteTable({ schema: User.getTableName().schema, tableName: 'user_admin_events' });
-
     try {
-        return await db.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED }, async (transaction) => {
-            const locked = await User.findAll({
-                attributes: fields, where: { id: ids }, order: [['id', 'ASC']], lock: transaction.LOCK.UPDATE, transaction
-            });
-            const actor = locked.find((user) => user.id === actorId);
-            if (!actor?.is_active || (await auth.sessions.find(auth.secret, transaction))?.user_id !== actorId) {
-                throw new UserManagementError(401, 'SESSION_REQUIRED', 'Autentique-se novamente para continuar.');
-            }
-            if (!hasPermission(actor.role, permission)) {
-                throw new UserManagementError(403, 'PERMISSION_DENIED', 'Você não tem permissão para esta operação.');
-            }
-
+        return await withHttpActor(User, auth, permission, targetId, async (actorId, target, transaction) => {
             let user;
             let details;
             if (creating) {
                 user = await User.create(data, { transaction, returning: fields });
                 details = { role: user.role };
             } else {
-                user = locked.find((record) => record.id === targetId);
-                if (!user) throw notFound();
+                user = target;
                 const changedFields = Object.keys(data).filter((field) => user.get(field) !== data[field]);
                 if (!changedFields.length) return view(user);
                 await user.update(data, { transaction, returning: fields, fields: changedFields });
@@ -171,10 +179,7 @@ async function writeUser(User, auth, permission, input, id) {
                     ...(changedFields.some((field) => field.startsWith('professional_')) ? ['professionalRegistration'] : [])
                 ] };
             }
-            await db.query('INSERT INTO ' + audit + ' (actor_id, user_id, operation, details) VALUES ($actor, $user, $operation, $details::jsonb)', {
-                bind: { actor: actorId, user: user.id, operation: creating ? 'user_created' : 'user_updated', details: JSON.stringify(details) },
-                transaction
-            });
+            await recordEvent(User, actorId, user.id, creating ? 'user_created' : 'user_updated', details, transaction);
             return view(user);
         });
     } catch (error) {
@@ -185,4 +190,94 @@ async function writeUser(User, auth, permission, input, id) {
     }
 }
 
-module.exports = { listUsers, getUser, writeUser, UserManagementError };
+function conflict() {
+    return new UserManagementError(409, 'USER_STATE_CONFLICT', 'A situação da conta não permite esta operação.');
+}
+
+function assertOperational(user) {
+    if (!operationalRoles.includes(user.role)) {
+        throw new UserManagementError(403, 'ADMIN_ACCOUNT_PROTECTED', 'As contas administrativas são protegidas.');
+    }
+}
+
+async function applyAccess(User, sessions, actorId, target, changes, operation, transaction) {
+    const before = { role: target.role, status: accountStatus(target) };
+    await target.update(changes, { transaction, returning: fields });
+    await sessions.revokeForUser(target.id, transaction);
+    const after = { role: target.role, status: accountStatus(target) };
+    await recordEvent(User, actorId, target.id, operation, { before, after }, transaction);
+    return view(target);
+}
+
+function changeRole(User, auth, permission, input, id) {
+    acceptFields(input, ['role']);
+    if (!operationalRoles.includes(input.role)) throw invalid('Selecione um dos três perfis operacionais.');
+    return withHttpActor(User, auth, permission, accountId(id), (actorId, target, transaction) => {
+        assertOperational(target);
+        if (target.role === input.role) return view(target);
+        return applyAccess(User, auth.sessions, actorId, target, { role: input.role }, 'user_role_changed', transaction);
+    });
+}
+
+function changeStatus(User, auth, permission, input, id) {
+    acceptFields(input, ['action']);
+    if (!['disable', 'reopen_activation'].includes(input.action)) throw invalid('Selecione uma ação válida.');
+    return withHttpActor(User, auth, permission, accountId(id), (actorId, target, transaction) => {
+        assertOperational(target);
+        const status = accountStatus(target);
+        if (input.action === 'disable') {
+            if (status === 'disabled') return view(target);
+            return applyAccess(User, auth.sessions, actorId, target, { is_active: false, disabled_at: literal('statement_timestamp()') },
+                'user_disabled', transaction);
+        }
+        if (status !== 'disabled') throw conflict();
+        return applyAccess(User, auth.sessions, actorId, target, { disabled_at: null, password_hash: null },
+            'user_activation_reopened', transaction);
+    });
+}
+
+const activationPermission = 'usuarios.ativacao.executar';
+
+function invalidAdministrator() {
+    return new UserManagementError(403, 'ACTIVATION_AUTH_REQUIRED', 'Não foi possível autenticar um administrador ativo.');
+}
+
+async function authenticateAdministrator(User, identifier, password) {
+    const actor = validIdentifier(identifier) && await findAccount(User.scope('authentication'), identifier);
+    if (!actor?.is_active || !hasPermission(actor.role, activationPermission)
+            || !await verifyPassword(actor.password_hash, password)) throw invalidAdministrator();
+    return actor;
+}
+
+async function pendingAccount(User, identifier) {
+    const account = validIdentifier(identifier) && await findAccount(User, identifier,
+        { attributes: [...fields, 'access_revision'] });
+    if (!account) throw notFound();
+    assertOperational(account);
+    if (accountStatus(account) !== 'pending') throw conflict();
+    return account;
+}
+
+function activateUser(User, sessions, actor, target, passwordHash, signal) {
+    if (!isSupportedHash(passwordHash)) throw invalid('Senha protegida inválida.');
+    return accountTransaction(User, [actor.id, target.id], [...fields, 'access_revision', 'password_hash'],
+        async (locked, transaction) => {
+            signal?.throwIfAborted();
+            const currentActor = locked.find(user => user.id === actor.id);
+            const current = locked.find(user => user.id === target.id);
+            if (!sameAccess(currentActor, actor) || !currentActor.is_active
+                    || currentActor.password_hash !== actor.password_hash || !hasPermission(currentActor.role, activationPermission)) {
+                throw invalidAdministrator();
+            }
+            if (!current) throw notFound();
+            assertOperational(current);
+            if (!sameAccess(current, target) || accountStatus(current) !== 'pending') throw conflict();
+            const activated = await applyAccess(User, sessions, actor.id, current,
+                { is_active: true, password_hash: passwordHash }, 'user_activated', transaction);
+            signal?.throwIfAborted();
+            return activated;
+        });
+}
+
+module.exports = { listUsers, getUser, writeUser, changeRole, changeStatus, authenticateAdministrator, pendingAccount,
+    activateUser, UserManagementError };

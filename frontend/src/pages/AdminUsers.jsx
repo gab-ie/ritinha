@@ -32,6 +32,7 @@ function useUsersRead(path) {
 function userError(error, saving = false) {
   if (error.status === 403) return 'A operação foi recusada. Confira seu acesso e tente novamente.';
   if (error.code === 'USER_IDENTIFIER_IN_USE') return 'E-mail ou nome de usuário já cadastrado.';
+  if (error.status === 409) return 'A situação da conta mudou ou não permite esta operação. Consulte a conta antes de tentar novamente.';
   if (error.status === 400 || error.status === 422) return 'Confira os dados informados e tente novamente.';
   if (error.status === 404) return 'Usuário não encontrado.';
   return saving ? 'Não foi possível confirmar o salvamento. Consulte a listagem antes de tentar novamente.'
@@ -68,6 +69,52 @@ export function UserList() {
     </nav>} />;
 }
 
+function AccessPanel({ user, pending, changeAccess }) {
+  const [role, setRole] = useState(user.role);
+  const [confirmation, setConfirmation] = useState(null);
+  const disabled = user.status === 'disabled';
+
+  const roleChange = {
+    path: 'role', body: { role }, title: 'Alterar perfil para ' + optionLabel(profiles, role),
+    warning: 'As sessões existentes desta conta serão encerradas.', success: 'Perfil atualizado.',
+  };
+  const statusChange = disabled ? {
+    path: 'status', body: { action: 'reopen_activation' }, title: 'Reabrir ativação',
+    warning: 'A senha antiga será removida e a conta aguardará uma nova ativação assistida.',
+    success: 'Conta reaberta. Aguardando ativação.',
+  } : {
+    path: 'status', body: { action: 'disable' }, title: 'Desativar conta',
+    warning: 'As sessões existentes serão encerradas e a conta perderá o acesso.', success: 'Conta desativada.',
+  };
+
+  async function confirm() {
+    const saved = await changeAccess(confirmation);
+    if (saved) setConfirmation(null);
+  }
+
+  return <Card title="Perfil e situação">
+    <fieldset className="admin-form-fields" disabled={pending || Boolean(confirmation)}>
+      <FormGrid columns={2}>
+        <Field name="operationalRole" label="Novo perfil operacional" value={role} options={operationalProfiles}
+          onChange={event => setRole(event.target.value)} />
+        <div className="form-actions-right">
+          <Button variant="outline" disabled={!role || role === user.role} onClick={() => setConfirmation(roleChange)}>
+            Alterar perfil
+          </Button>
+          <Button variant="outline" onClick={() => setConfirmation(statusChange)}>{statusChange.title}</Button>
+        </div>
+      </FormGrid>
+    </fieldset>
+    {confirmation && <div className="helper-banner" role="group" aria-label="Confirmação da alteração de acesso">
+      <p role="status"><strong>{confirmation.title}.</strong> {confirmation.warning}</p>
+      <div className="form-actions-right">
+        <Button variant="outline" disabled={pending} onClick={() => setConfirmation(null)}>Cancelar</Button>
+        <Button disabled={pending} onClick={confirm}>Confirmar alteração</Button>
+      </div>
+    </div>}
+  </Card>;
+}
+
 function UserEditor({ initialUser, created }) {
   const { requestUsers } = useAuth();
   const navigate = useNavigate();
@@ -75,6 +122,7 @@ function UserEditor({ initialUser, created }) {
   const [status, setStatus] = useState(created ? { message: 'Usuário cadastrado. A conta aguarda ativação.' } : {});
   const request = useRef(null);
   const account = user?.professionalRegistration;
+  const [savedAt, setSavedAt] = useState(initialUser?.updatedAt);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -108,6 +156,7 @@ function UserEditor({ initialUser, created }) {
         return;
       }
       setUser(saved);
+      setSavedAt(saved.updatedAt);
       setStatus({ message: 'Dados cadastrais salvos.' });
     } catch (error) {
       if (!abort.signal.aborted) setStatus({ error: userError(error, true) });
@@ -116,31 +165,53 @@ function UserEditor({ initialUser, created }) {
     }
   }
 
-  return <AdminForm title={user ? 'Editar usuário' : 'Cadastrar usuário'} back={adminListPaths.usuarios}
+  async function changeAccess({ path, body, success }) {
+    if (request.current) return false;
+    const abort = new AbortController();
+    request.current = abort;
+    setStatus({ pending: true });
+    try {
+      const saved = await requestUsers('/' + user.id + '/' + path, { method: 'PATCH', body, signal: abort.signal });
+      if (abort.signal.aborted) return false;
+      setUser(saved);
+      setStatus({ message: success });
+      return true;
+    } catch (error) {
+      if (!abort.signal.aborted) setStatus({ error: userError(error, true) });
+      return false;
+    } finally {
+      request.current = null;
+    }
+  }
+
+  return <><AdminForm title={user ? 'Editar usuário' : 'Cadastrar usuário'} back={adminListPaths.usuarios}
     description={user ? 'Atualize o nome e o registro profissional.' : 'A nova conta permanecerá aguardando ativação.'}
     submitLabel={user ? 'Salvar alterações' : 'Salvar cadastro'} onSubmit={save} pending={status.pending}>
     {status.message && <p className="helper-banner" role="status">{status.message}</p>}
     {status.error && <p className="login-message" role="alert">{status.error}</p>}
-    <Card title="Dados do usuário" key={user?.updatedAt}>
+    <Card title="Dados do usuário" key={savedAt}>
       <FormGrid columns={2}>
         <Field name="fullName" label="Nome completo" required maxLength={160} defaultValue={user?.fullName} />
         <Field name="email" label="E-mail institucional" type="email" required={!user} maxLength={254}
           readOnly={Boolean(user)} defaultValue={user?.email} />
         <Field name="username" label="Nome de usuário" maxLength={64} readOnly={Boolean(user)} defaultValue={user?.username ?? ''} />
         {user ? <>
-          <Field name="role" label="Perfil de acesso" readOnly defaultValue={optionLabel(profiles, user.role)} />
-          <Field name="status" label="Situação da conta" readOnly defaultValue={optionLabel(accountStatuses, user.status)} />
+          <Field name="role" label="Perfil de acesso" readOnly value={optionLabel(profiles, user.role)} />
+          <Field name="status" label="Situação da conta" readOnly value={optionLabel(accountStatuses, user.status)} />
         </> : <Field name="role" label="Perfil de acesso" options={operationalProfiles} required />}
       </FormGrid>
     </Card>
-    <Card title="Registro profissional" description="Preencha os três campos quando o registro for aplicável." key={'registration-' + user?.updatedAt}>
+    <Card title="Registro profissional" description="Preencha os três campos quando o registro for aplicável." key={'registration-' + savedAt}>
       <FormGrid columns={3}>
         <Field name="council" label="Conselho" maxLength={16} defaultValue={account?.council} />
         <Field name="number" label="Número do registro" maxLength={40} defaultValue={account?.number} />
         <Field name="state" label="UF do registro" options={states} defaultValue={account?.state} />
       </FormGrid>
     </Card>
-  </AdminForm>;
+  </AdminForm>
+  {user && user.role !== 'admin' && <AccessPanel key={user.role + ':' + user.status}
+    user={user} pending={status.pending} changeAccess={changeAccess} />}
+  </>;
 }
 
 function EditUser() {

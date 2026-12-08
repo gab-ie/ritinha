@@ -1,20 +1,14 @@
 const { randomBytes } = require('node:crypto');
 const express = require('express');
-const { col, fn, where } = require('sequelize');
 const { hashPassword, isSupportedHash, verifyPassword } = require('../services/passwords');
+const { accountTransaction, findAccount, sameAccess, validIdentifier } = require('../services/accounts');
+const { accessFields } = require('../models/user');
 const { createLoginLimits } = require('../services/login-limits');
 const { createAuthMiddleware, readAccount, reject, sessionRequired } = require('../middlewares/auth');
 
 function limited(res, retryAfter) {
     res.set('Retry-After', String(retryAfter));
     return reject(res, 429, 'LOGIN_LIMITED', 'Aguarde antes de tentar entrar novamente.');
-}
-
-async function findAccount(User, identifier) {
-    const field = identifier.includes('@') ? 'email' : 'username';
-    // Usa as mesmas regras de espaços e minúsculas da migration users.
-    const normalized = fn('lower', fn('regexp_replace', identifier, '^[[:space:]]+|[[:space:]]+$', '', 'g'));
-    return User.scope('authentication').findOne({ where: where(col(field), normalized) });
 }
 
 function createAuthRouter({ config, getAuthContext, clock = () => Math.floor(performance.timeOrigin + performance.now()) }) {
@@ -33,8 +27,7 @@ function createAuthRouter({ config, getAuthContext, clock = () => Math.floor(per
     router.post('/login', express.json({ limit: '8kb' }), async (req, res) => {
         if (!req.is('application/json')) return reject(res, 415, 'JSON_REQUIRED', 'Envie um corpo JSON.');
         const { identifier, password } = req.body ?? {};
-        if (typeof identifier !== 'string' || identifier.length > 512 || !identifier.isWellFormed()
-                || identifier.includes('\0') || !identifier.trim() || typeof password !== 'string') {
+        if (!validIdentifier(identifier) || typeof password !== 'string') {
             return reject(res, 400, 'INVALID_LOGIN', 'Informe o identificador e a senha.');
         }
 
@@ -45,7 +38,7 @@ function createAuthRouter({ config, getAuthContext, clock = () => Math.floor(per
         let outcome;
         try {
             const { User, sessions } = await getAuthContext();
-            const user = await readAccount(() => findAccount(User, identifier));
+            const user = await readAccount(() => findAccount(User.scope('authentication'), identifier));
             account = limits.forAccount(user?.id ?? `unknown:${identifier.trim().toLowerCase()}`);
             if (!account.finish) return limited(res, account.retryAfter);
 
@@ -57,16 +50,22 @@ function createAuthRouter({ config, getAuthContext, clock = () => Math.floor(per
                 });
             }
             const valid = await verifyPassword(active ? user.password_hash : await dummyHash, password);
-            if (!active || !valid) {
+            const issued = active && valid && await readAccount(() => accountTransaction(User, [user.id], accessFields,
+                async ([current], transaction) => {
+                    if (!sameAccess(current, user) || current.password_hash !== user.password_hash
+                            || current.email !== user.email || current.username !== user.username) return null;
+                    const issued = await sessions.create(current.id, readSessionCookie(req), transaction);
+                    return { ...issued, user: current.toPublic() };
+                }));
+            if (!issued) {
                 outcome = 'failure';
                 return reject(res, 401, 'INVALID_CREDENTIALS', 'Identificador ou senha inválidos.');
             }
 
             outcome = 'success';
-            const issued = await sessions.create(user.id, readSessionCookie(req));
             res.cookie(cookieName, issued.secret, cookieOptions);
             return res.json({
-                user: user.toPublic(),
+                user: issued.user,
                 session: sessions.payload(issued.session),
                 csrfToken: issued.session.csrf_token
             });

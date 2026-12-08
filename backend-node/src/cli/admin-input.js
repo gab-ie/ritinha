@@ -9,12 +9,12 @@ function requireTerminal(input, output) {
     }
 }
 
-async function readAdminDetails(input, output, signal) {
+async function withTerminal(input, output, signal, interact, interrupted = 'Provisionamento interrompido.') {
     requireTerminal(input, output);
     const wasRaw = input.isRaw;
     const wasFlowing = input.readableFlowing;
     const interruption = new AbortController();
-    const cancel = () => interruption.abort(new BootstrapError('Provisionamento interrompido.'));
+    const cancel = () => interruption.abort(new BootstrapError(interrupted));
     const stop = signal ? AbortSignal.any([signal, interruption.signal]) : interruption.signal;
     let reader;
     const display = new Writable({
@@ -40,21 +40,22 @@ async function readAdminDetails(input, output, signal) {
             if (reader.line) throw new BootstrapError('Aguarde cada pergunta antes de digitar.');
             return reader.question(label, { signal: stop });
         };
-        const fullName = await ask('Nome completo: ');
-        const email = await ask('E-mail: ');
-        const username = await ask('Username (opcional): ');
-
-        output.write('Senha: ');
-        const password = await ask('');
-        output.write('\nConfirme a senha: ');
-        const confirmation = await ask('');
-        output.write('\n');
-        if (password !== confirmation) throw new BootstrapError('A confirmação da senha diverge.');
-        const passwordHash = await hashPassword(password);
-        stop.throwIfAborted();
-        return { fullName, email, username, passwordHash };
+        async function secret(label) {
+            output.write(label);
+            const value = await ask('');
+            output.write('\n');
+            return value;
+        }
+        async function newPassword() {
+            const password = await secret('Senha: ');
+            if (password !== await secret('Confirme a senha: ')) throw new BootstrapError('A confirmação da senha diverge.');
+            const passwordHash = await hashPassword(password);
+            stop.throwIfAborted();
+            return passwordHash;
+        }
+        return await interact({ ask, secret, newPassword, signal: stop });
     } catch (error) {
-        if (stop.aborted) throw new BootstrapError('Provisionamento interrompido.');
+        if (stop.aborted) throw new BootstrapError(interrupted);
         throw error;
     } finally {
         reader?.off('close', cancel);
@@ -67,4 +68,13 @@ async function readAdminDetails(input, output, signal) {
     }
 }
 
-module.exports = { readAdminDetails, requireTerminal };
+function readAdminDetails(input, output, signal) {
+    return withTerminal(input, output, signal, async ({ ask, newPassword }) => ({
+        fullName: await ask('Nome completo: '),
+        email: await ask('E-mail: '),
+        username: await ask('Username (opcional): '),
+        passwordHash: await newPassword()
+    }));
+}
+
+module.exports = { readAdminDetails, requireTerminal, withTerminal };

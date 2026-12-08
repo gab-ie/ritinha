@@ -39,37 +39,35 @@ function createSessions(sequelize, config, { schema = 'public', clock } = {}) {
         await query(`DELETE FROM ${table} WHERE token_hash = $key`, { key: sessionKey(secret) }, { transaction });
     }
 
-    async function create(userId, previousSecret) {
+    async function revokeForUser(userId, transaction) {
+        await query(`DELETE FROM ${table} WHERE user_id = $userId`, { userId }, { transaction });
+    }
+
+    async function create(userId, previousSecret, transaction) {
         const secret = randomToken();
-        try {
-            const session = await sequelize.transaction(async (transaction) => {
-                await revoke(previousSecret, transaction);
-                // A remoção em lotes usa o índice de expiração e não espera por linhas em uso.
-                await query(`
-                    DELETE FROM ${table}
-                    WHERE token_hash IN (
-                        SELECT token_hash FROM ${table} WHERE expires_at <= ${now}
-                        ORDER BY expires_at LIMIT 256 FOR UPDATE SKIP LOCKED
-                    )
-                `, timing(), { transaction });
-                return query(`
-                    WITH moment AS MATERIALIZED (SELECT ${now} AS time), issued AS (
-                        INSERT INTO ${table} (token_hash, user_id, csrf_token, expires_at, absolute_expires_at)
-                        SELECT $key, $userId, $csrf, moment.time + ($idle::int * INTERVAL '1 millisecond'),
-                               moment.time + ($absolute::int * INTERVAL '1 millisecond')
-                        FROM moment
-                        RETURNING user_id, csrf_token, expires_at, absolute_expires_at
-                    )
-                    SELECT ${fields}, moment.time AS server_time FROM issued s CROSS JOIN moment
-                `, {
-                    key: sessionKey(secret), userId, csrf: randomToken(),
-                    idle: config.idleMs, absolute: config.absoluteMs, ...timing()
-                }, { type: QueryTypes.SELECT, plain: true, transaction });
-            });
-            return { secret, session };
-        } catch {
-            throw new SessionStoreError();
-        }
+        await revoke(previousSecret, transaction);
+        // A remoção em lotes usa o índice de expiração e não espera por linhas em uso.
+        await query(`
+            DELETE FROM ${table}
+            WHERE token_hash IN (
+                SELECT token_hash FROM ${table} WHERE expires_at <= ${now}
+                ORDER BY expires_at LIMIT 256 FOR UPDATE SKIP LOCKED
+            )
+        `, timing(), { transaction });
+        const session = await query(`
+            WITH moment AS MATERIALIZED (SELECT ${now} AS time), issued AS (
+                INSERT INTO ${table} (token_hash, user_id, csrf_token, expires_at, absolute_expires_at)
+                SELECT $key, $userId, $csrf, moment.time + ($idle::int * INTERVAL '1 millisecond'),
+                       moment.time + ($absolute::int * INTERVAL '1 millisecond')
+                FROM moment
+                RETURNING user_id, csrf_token, expires_at, absolute_expires_at
+            )
+            SELECT ${fields}, moment.time AS server_time FROM issued s CROSS JOIN moment
+        `, {
+            key: sessionKey(secret), userId, csrf: randomToken(),
+            idle: config.idleMs, absolute: config.absoluteMs, ...timing()
+        }, { type: QueryTypes.SELECT, plain: true, transaction });
+        return { secret, session };
     }
 
     async function renew(secret) {
@@ -97,7 +95,7 @@ function createSessions(sequelize, config, { schema = 'public', clock } = {}) {
         };
     }
 
-    return { create, find, revoke, renew, payload };
+    return { create, find, revoke, revokeForUser, renew, payload };
 }
 
 module.exports = { createSessions, SessionStoreError };
