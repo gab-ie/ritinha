@@ -16,6 +16,7 @@ const { defineUser } = require('../../src/models/user');
 const { defineAttendance } = require('../../src/models/attendance');
 const { createSessions } = require('../../src/services/sessions');
 const { hashPassword } = require('../../src/services/passwords');
+const { getReceptionOverview } = require('../../src/services/reception-overview');
 
 const name = '20261208030000-create-attendances.js';
 const migration = require('../../migrations/' + name);
@@ -78,6 +79,26 @@ async function verify(t, schema, db, app) {
         assert.fail('A requisição não alcançou o bloqueio em ' + table + '.');
     }
     let registered;
+
+    await t.test('visão geral vazia tem totais reais e exige sessão e permissão da Recepção', async () => {
+        const path = root + '/overview';
+        await send('get', path, null).expect(401);
+        for (const role of ['enfermagem', 'medico', 'admin']) {
+            await send('get', path, await login(role)).expect(403);
+        }
+        const revoked = await login('recepcao');
+        await send('post', '/api/auth/logout', revoked, {}).expect(204);
+        await send('get', path, revoked).expect(401);
+        await send('get', path + '?date=2024-02-29').expect(400);
+        const res = await send('get', path).expect(200);
+        assert.equal(res.headers['cache-control'], 'no-store');
+        assert.match(res.body.operationalDate, /^\d{4}-\d{2}-\d{2}$/);
+        assert.deepEqual(res.body.counts, {
+            arrivalsToday: 0, awaitingTriage: 0, inProgress: 0, finalized: 0, cancellationsToday: 0
+        });
+        assert.deepEqual(res.body.movement, []);
+        assert.deepEqual(res.body.recentUpdates, []);
+    });
 
     await t.test('cadastro independente, chegada com valores do banco e projeção administrativa mínima', async () => {
         registered = await patient('Pessoa Sintética Principal', { socialName: 'Nome Social Sintético',
@@ -293,6 +314,103 @@ async function verify(t, schema, db, app) {
             'SELECT * FROM ' + events, 'DELETE FROM ' + events, 'TRUNCATE ' + events, 'UPDATE ' + events + ' SET previous_status = NULL',
             'INSERT INTO ' + events + ' (occurred_at) VALUES (now())'
         ]) await assert.rejects(app.query(sql), sqlError('42501'));
+    });
+
+    await t.test('visão geral e histórico refletem chegada, cancelamento idempotente e nova chegada', async () => {
+        const target = await patient('Pessoa Sintética Histórico', { parentName: 'Filiação Sintética' });
+        const another = await patient('Pessoa Sintética Outro Histórico');
+        const overview = async () => (await send('get', root + '/overview').expect(200)).body;
+        const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', dateStyle: 'short' });
+        const baseline = await overview();
+        const old = (await arrive(target.id).expect(201)).body;
+        let view = await overview();
+        assert.equal(view.counts.awaitingTriage, baseline.counts.awaitingTriage + 1);
+        assert.equal(view.movement.some(item => item.id === old.id && item.status === 'aguardando_triagem'),
+            day.format(new Date(old.arrivedAt)) === view.operationalDate);
+        const arrivalUpdate = view.recentUpdates.find(item => item.attendanceId === old.id);
+        assert.deepEqual(Object.keys(arrivalUpdate).sort(), ['attendanceId', 'occurredAt', 'operation', 'patientName']);
+        assert.equal(arrivalUpdate.operation, 'arrival_registered');
+
+        await cancel(old.id, 'registro_indevido').expect(200);
+        await cancel(old.id, 'desistencia').expect(200);
+        view = await overview();
+        assert.equal(view.counts.awaitingTriage, baseline.counts.awaitingTriage);
+        assert.equal(view.movement.some(item => item.id === old.id && item.status === 'cancelado'),
+            day.format(new Date(old.arrivedAt)) === view.operationalDate);
+        const updates = view.recentUpdates.filter(item => item.attendanceId === old.id);
+        assert.deepEqual(updates.map(item => item.operation), ['attendance_cancelled', 'arrival_registered']);
+        if (view.operationalDate === baseline.operationalDate) {
+            assert.equal(view.counts.arrivalsToday, baseline.counts.arrivalsToday + 1);
+            assert.equal(view.counts.cancellationsToday, baseline.counts.cancellationsToday + 1);
+        }
+
+        const latest = (await arrive(target.id).expect(201)).body;
+        await arrive(another.id).expect(201);
+        const history = root + '?patientId=' + target.id + '&limit=1';
+        const firstPage = (await send('get', history).expect(200)).body;
+        const secondPage = (await send('get', history + '&page=2').expect(200)).body;
+        assert.equal(firstPage.total, 2);
+        assert.equal(firstPage.items[0].id, latest.id);
+        assert.equal(secondPage.items[0].id, old.id);
+        assert.equal(secondPage.items[0].cancellationReason, 'registro_indevido');
+        assert.ok(secondPage.items[0].cancelledAt);
+        assert.deepEqual(Object.keys(secondPage.items[0].patient).sort(), ['birthDate', 'fullName', 'id', 'recordNumber', 'socialName']);
+    });
+
+    await t.test('dia de São Paulo, fila de dias anteriores, contagens por estado e limites são independentes', async () => {
+        const reference = new Date('2024-02-29T15:00:00Z');
+        const before = await getReceptionOverview(Attendance, reference);
+        const actor = users.recepcao.id;
+        async function fixture(label, status, arrival, cancellation = null) {
+            const owner = await patient('Pessoa Sintética ' + label, { parentName: 'Informação excluída da projeção' });
+            const [row] = await db.query('INSERT INTO ' + attendances
+                + ' (patient_id, registered_by, status, arrived_at, cancelled_at, cancelled_by, cancellation_reason, updated_at) '
+                + 'VALUES ($owner, $actor, $status, $arrival, $cancellation, $cancelledBy, $reason, $reference) RETURNING id', {
+                bind: { owner: owner.id, actor, status, arrival, cancellation, cancelledBy: cancellation ? actor : null,
+                    reason: cancellation ? 'desistencia' : null, reference }, type: QueryTypes.SELECT
+            });
+            return row.id;
+        }
+        const old = await fixture('Fila Anterior', 'aguardando_triagem', '2024-02-29T02:59:59.999Z');
+        const start = await fixture('Início do Dia', 'aguardando_triagem', '2024-02-29T03:00:00.000Z');
+        const end = await fixture('Fim do Dia', 'finalizado', '2024-03-01T02:59:59.999Z');
+        const tomorrow = await fixture('Dia Seguinte', 'finalizado', '2024-03-01T03:00:00.000Z');
+        const cancelled = await fixture('Cancelamento de Atendimento Anterior', 'cancelado', '2024-02-28T15:00:00Z', '2024-02-29T03:00:00.000Z');
+        await fixture('Cancelamento Anterior', 'cancelado', '2024-02-28T14:00:00Z', '2024-02-29T02:59:59.999Z');
+        await fixture('Cancelamento Dia Seguinte', 'cancelado', '2024-02-29T13:00:00Z', '2024-03-01T03:00:00.000Z');
+        await fixture('Triagem Anterior', 'em_triagem', '2024-02-28T14:00:00Z');
+        await fixture('Consulta em Andamento', 'em_consulta', '2024-02-29T12:00:00Z');
+        await fixture('Aguardando Consulta', 'aguardando_consulta', '2024-02-29T12:00:00Z');
+        const view = await getReceptionOverview(Attendance, reference);
+        assert.equal(view.operationalDate, '2024-02-29');
+        assert.deepEqual(view.counts, {
+            arrivalsToday: before.counts.arrivalsToday + 5,
+            awaitingTriage: before.counts.awaitingTriage + 2,
+            inProgress: before.counts.inProgress + 3,
+            finalized: before.counts.finalized + 2,
+            cancellationsToday: before.counts.cancellationsToday + 1
+        });
+        assert.deepEqual([view.movement[0].id, view.movement.at(-1).id], [end, start]);
+        assert.ok(!view.movement.some(row => [old, cancelled, tomorrow].includes(row.id)));
+        assert.ok(view.recentUpdates.some(row => row.attendanceId === cancelled && row.operation === 'attendance_cancelled'));
+        assert.ok(view.recentUpdates.every(row => Date.parse(row.occurredAt) <= reference.getTime()));
+        assert.deepEqual(Object.keys(view.movement[0]).sort(), ['arrivedAt', 'id', 'patient', 'status']);
+        assert.deepEqual(Object.keys(view.movement[0].patient).sort(), ['fullName', 'recordNumber', 'socialName']);
+        assert.ok(!Object.hasOwn(view.counts, 'finalizedToday'));
+        const sameTime = [];
+        for (let i = 0; i < 8; i++) sameTime.push(await fixture('Mesma Hora ' + i, 'finalizado', '2024-02-29T14:00:00Z'));
+        sameTime.sort().reverse();
+        const limited = await getReceptionOverview(Attendance, reference);
+        assert.equal(limited.counts.arrivalsToday, view.counts.arrivalsToday + 8);
+        assert.equal(limited.movement.length, 10);
+        assert.equal(limited.recentUpdates.length, 8);
+        assert.deepEqual(limited.movement.slice(1, 9).map(row => row.id), sameTime);
+        assert.deepEqual(limited.recentUpdates.map(row => row.attendanceId), sameTime);
+
+        const previous = await getReceptionOverview(Attendance, new Date('2024-02-29T02:59:59.999Z'));
+        assert.equal(previous.operationalDate, '2024-02-28');
+        assert.ok(previous.movement.some(row => row.id === old));
+        assert.ok(!previous.movement.some(row => row.id === start));
     });
 }
 

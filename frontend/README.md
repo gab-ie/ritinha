@@ -54,6 +54,10 @@ Após a responsável aplicar a sexta migration, entre como recepcionista e abra 
 
 Tente registrar outra chegada para o mesmo paciente antes de encerrar a primeira. Confira a mensagem de conflito e a existência de um único atendimento ativo. Abra os detalhes, clique em **Cancelar atendimento**, escolha um motivo e confirme. Após recarregar, confira o estado, o motivo e o horário registrados. Use o filtro **Cancelado** para localizar o registro e verifique que uma nova chegada desse paciente passa a ser possível. Com contas dos outros perfis, confira a recusa ao abrir diretamente a URL de detalhe.
 
+Na **Visão Geral**, confira que uma nova chegada aumenta **Chegadas hoje** e **Aguardando triagem**, aparece em **Movimentação do dia** e gera uma atualização. Ao cancelar, o registro permanece na movimentação, sai da fila e acrescenta um cancelamento em **Últimas atualizações**. Ainda no perfil Recepção, abra os detalhes do paciente e confira o **Histórico de atendimentos**, com horário, situação, motivo de cancelamento quando aplicável e link aos detalhes. O histórico é paginado e inclui atendimentos de dias anteriores.
+
+Use **Atualizar** ou retorne à aba para conferir uma mudança feita em outra sessão. Se a API estiver indisponível, as consultas exibem erro ou a tela de sessão indisponível, conforme a etapa da requisição. Uma resposta bem-sucedida sem registros exibe a lista vazia e, na Visão Geral, os totais reais. A contagem diária de finalizações fica pendente da integração clínica.
+
 ### Telas sem integração de dados
 
 | Tela | Prévia sem registro | Rota dependente de registro |

@@ -2,6 +2,7 @@ const express = require('express');
 const { createAuthMiddleware, reject } = require('../middlewares/auth');
 const { requirePermission } = require('../middlewares/authorization');
 const { AttendanceError, permissions, listAttendances, getAttendance, writeAttendance } = require('../services/attendances');
+const { getReceptionOverview } = require('../services/reception-overview');
 
 function createAttendancesRouter({ config, getAuthContext }) {
     const router = express.Router();
@@ -26,6 +27,13 @@ function createAttendancesRouter({ config, getAuthContext }) {
     router.get('/', requirePermission(permissions.read), async (req, res) => {
         const { Attendance } = await getAuthContext();
         res.json(await listAttendances(Attendance, req.query));
+    });
+    router.get('/overview', requirePermission(permissions.read), async (req, res) => {
+        if (Object.keys(req.query).length) {
+            return reject(res, 400, 'ATTENDANCE_FIELDS_NOT_ALLOWED', 'A visão geral não aceita filtros.');
+        }
+        const { Attendance } = await getAuthContext();
+        res.json(await getReceptionOverview(Attendance));
     });
     router.get('/:id', requirePermission(permissions.read), async (req, res) => {
         const { Attendance } = await getAuthContext();

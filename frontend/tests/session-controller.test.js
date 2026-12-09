@@ -287,3 +287,30 @@ test('chegada, consultas e cancelamento seguem o contrato autenticado de atendim
   await assert.rejects(controller.requestAttendances('/revogado'), { status: 401 });
   assert.equal(snapshot(controller).status, 'unauthenticated');
 });
+
+test('visão geral e histórico vazio são consultados sem renovar a sessão; indisponibilidade continua sendo erro', async (t) => {
+  const { api, controller } = fixture();
+  api.attendances = authApi.attendances;
+  const activity = t.mock.method(api, 'activity', async () => assert.fail('Consultas não renovam a sessão.'));
+  const empty = { operationalDate: '2026-12-09', counts: { arrivalsToday: 0, awaitingTriage: 0, inProgress: 0,
+    finalized: 0, cancellationsToday: 0 }, movement: [], recentUpdates: [] };
+  let unavailable = false;
+  const fetch = t.mock.method(globalThis, 'fetch', async (path) => {
+    if (unavailable) return Response.json({ error: { code: 'SESSION_UNAVAILABLE' } }, { status: 503 });
+    return Response.json(path.endsWith('/overview') ? empty : { items: [], total: 0, page: 2, limit: 10 });
+  });
+  await controller.check();
+  assert.deepEqual(await controller.requestAttendances('/overview'), empty);
+  const path = '?' + new URLSearchParams({ patientId: 'paciente-sintetico', page: 2, limit: 10 });
+  assert.deepEqual(await controller.requestAttendances(path), { items: [], total: 0, page: 2, limit: 10 });
+  unavailable = true;
+  await assert.rejects(controller.requestAttendances('/overview'), { status: 503, code: 'SESSION_UNAVAILABLE' });
+  assert.equal(snapshot(controller).status, 'authenticated');
+  assert.equal(activity.mock.callCount(), 0);
+  for (const [url, options] of fetch.mock.calls.map(call => call.arguments)) {
+    assert.ok(url === '/api/attendances/overview' || url === '/api/attendances?patientId=paciente-sintetico&page=2&limit=10');
+    assert.equal(options.method, 'GET');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.headers['X-CSRF-Token'], undefined);
+  }
+});

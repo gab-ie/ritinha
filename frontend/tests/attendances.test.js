@@ -15,3 +15,12 @@ test('conflitos, sessão encerrada, autorização e falha de escrita têm mensag
   assert.match(attendanceError({ status: 403 }), /operação não foi autorizada/);
   assert.match(attendanceError({ status: 503 }, true), /Não foi possível confirmar a operação/);
 });
+
+test('o texto de 404 identifica o recurso somente quando a API fornece o código específico', () => {
+  for (const writing of [true, false]) {
+    assert.equal(attendanceError({ status: 404, code: 'ATTENDANCE_NOT_FOUND' }, writing), 'Atendimento não encontrado.');
+    assert.match(attendanceError({ status: 404, code: 'PATIENT_NOT_FOUND' }, writing), /^Paciente não encontrado\./);
+    assert.equal(attendanceError({ status: 404, code: 'NOT_FOUND' }, writing), 'O endereço desta operação não está disponível.');
+    assert.equal(attendanceError({ status: 404 }, writing), 'O endereço desta operação não está disponível.');
+  }
+});

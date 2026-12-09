@@ -3,9 +3,11 @@ import { generatePath, useLocation, useNavigate, useParams } from 'react-router'
 import { useAuth } from '../auth/context';
 import { Button, Card, DataTable, Empty, Field, FormActions, FormGrid, PageHead } from '../components/UI';
 import { ConfirmArrivalDialog, ReceptionSummary } from '../components/ReceptionDialogs';
+import { AttendanceList, AttendancePagination, AttendanceReadStatus } from '../components/ReceptionAttendanceList';
 import { states } from '../config/administration';
 import { receptionPaths } from '../config/navigation';
 import { birthDateError, displayBirthDate, formatPatientField, parseBirthDate, patientPayload } from './patient-fields';
+import { useAttendanceRead } from './useAttendanceRead';
 
 const sexOptions = [
   { value: 'feminino', label: 'Feminino' },
@@ -41,7 +43,8 @@ function patientError(error, saving = false) {
   if (error.code === 'CNS_IN_USE') return 'Este CNS já está em outro cadastro. Pesquise o paciente antes de prosseguir.';
   if (error.status === 422 && error.code === 'INVALID_PATIENT_DATA') return error.message;
   if (error.status === 400) return 'Confira os campos informados e tente novamente.';
-  if (error.status === 404) return 'Paciente não encontrado.';
+  if (error.code === 'PATIENT_NOT_FOUND') return 'Paciente não encontrado.';
+  if (error.status === 404) return 'O endereço desta operação não está disponível.';
   return saving ? 'Não foi possível confirmar o salvamento. Confira a listagem antes de tentar novamente.'
     : 'Falha de comunicação ao consultar pacientes.';
 }
@@ -66,7 +69,7 @@ function ReadStatus({ result, retry }) {
   if (!result) return <p role="status">Carregando pacientes…</p>;
   return <>
     <p role="alert">{patientError(result.error)}</p>
-    {result.error.status !== 404 && <Button variant="outline" onClick={retry}>Tentar novamente</Button>}
+    {result.error.code !== 'PATIENT_NOT_FOUND' && <Button variant="outline" data-session-control onClick={retry}>Tentar novamente</Button>}
   </>;
 }
 
@@ -154,6 +157,22 @@ function BackToPatients() {
   return <Button to={receptionPaths.patients} variant="outline">Voltar à listagem</Button>;
 }
 
+function PatientAttendanceHistory({ patientId }) {
+  const [page, setPage] = useState(1);
+  const query = new URLSearchParams({ patientId, page, limit: 10 });
+  const { result, retry } = useAttendanceRead('?' + query);
+  const history = result?.data;
+
+  return <Card className="reception-history" title="Histórico de atendimentos" description="Registros administrativos deste paciente."
+    action={<Button variant="outline" data-session-control onClick={retry} disabled={!result}>Atualizar histórico</Button>}>
+    {!history ? <AttendanceReadStatus result={result} retry={retry} /> : <>
+      <AttendanceList items={history.items} label="Histórico administrativo" emptyTitle="Nenhum atendimento para este paciente" history />
+      <AttendancePagination page={history.page} limit={history.limit} total={history.total} onPage={setPage}
+        label="Paginação do histórico administrativo" />
+    </>}
+  </Card>;
+}
+
 function PatientRecord({ editing = false }) {
   const { pacienteId } = useParams();
   const { state } = useLocation();
@@ -187,10 +206,7 @@ function PatientRecord({ editing = false }) {
         <PatientArrivalAction key={patient.id} patient={patient} />
       </div>
     </Card>
-    <Card className="reception-history" title="Histórico de atendimentos">
-      <p>O histórico no cadastro do paciente será integrado em uma próxima etapa.</p>
-      <Button variant="outline" to={receptionPaths.attendances}>Consultar atendimentos</Button>
-    </Card>
+    <PatientAttendanceHistory patientId={patient.id} key={patient.id} />
   </>;
 }
 
