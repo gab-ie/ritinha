@@ -17,6 +17,14 @@ O Vite escuta em **http://127.0.0.1:5173** e encerra se a porta estiver ocupada.
 
 No backend, configure manualmente `AUTH_ORIGIN=http://127.0.0.1:5173` no arquivo local da aplicação e reinicie o Express com `npm start` em `backend-node/`. Use exatamente o endereço `127.0.0.1` no navegador, pois `localhost` gera outra origem. Use o banco de desenvolvimento já migrado e uma conta ativa existente. Em instalação nova, siga a preparação descrita no [README do backend](../backend-node/README.md#autenticação-e-sessões).
 
+## Testes automatizados
+
+Execute a suíte completa em `frontend/`. Os testes são independentes do backend e do banco de dados.
+
+```sh
+node --test
+```
+
 ## Sessão e navegação
 
 Abra `/` e entre por e-mail ou username. O perfil retornado pela API encaminha ao setor `/recepcao`, `/enfermagem`, `/medico` ou `/admin`. A proteção das rotas React complementa as verificações do backend. Uma URL de outro setor exibe acesso negado. Uma URL inexistente continua exibindo a página 404.

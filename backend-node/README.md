@@ -258,7 +258,7 @@ router.get('/itens', authenticate, requirePermission('estoque.itens.consultar'),
 router.post('/itens', authenticate, requirePermission('estoque.itens.criar'), requireCsrf, createItem);
 ```
 
-A ausência de sessão válida retorna `401 SESSION_REQUIRED`. Uma operação sem permissão explicitamente concedida retorna `403 PERMISSION_DENIED`. Falhas de leitura da sessão ou da conta retornam `503 SESSION_UNAVAILABLE`. As rotas reais atuais de consulta, atividade e logout usam a autenticação compartilhada, e as escritas de sessão usam CSRF. As permissões de negócio só são exercitadas por rotas montadas na suíte de testes.
+A ausência de sessão válida retorna `401 SESSION_REQUIRED`. Uma operação sem permissão explicitamente concedida retorna `403 PERMISSION_DENIED`. Falhas de leitura da sessão ou da conta retornam `503 SESSION_UNAVAILABLE`. As rotas de consulta de sessão, atividade e logout usam a autenticação compartilhada. A renovação e o logout exigem proteção CSRF. Os endpoints de usuários, pacientes e atendimentos exigem autenticação e a permissão correspondente a cada operação. As escritas nesses endpoints também verificam a origem e o token CSRF.
 
 ### Gestão cadastral de usuários
 
@@ -343,4 +343,4 @@ O Sequelize **6.37.8** depende de `uuid@8.3.2`, afetado pelo aviso moderado GHSA
 - O Helmet aplica cabeçalhos de segurança, incluindo CSP, `X-Content-Type-Options` e `X-Frame-Options`. HSTS e a diretiva CSP `upgrade-insecure-requests` são habilitados em `NODE_ENV=production`. A execução local usa HTTP e a terminação TLS fica para a implantação.
 - O Express omite `X-Powered-By` e limita o parser JSON a 100 KiB.
 - As respostas de erro e os diagnósticos HTTP usam mensagens controladas. O middleware evita devolver ou registrar corpos de requisição e detalhes da exceção original.
-- O backend autentica contas ativas, limita o acesso às rotas de sessão e oferece os middlewares de autorização. A aplicação das permissões aos endpoints de negócio e a integração com o frontend ficam para etapas futuras.
+- O backend autentica contas ativas e aplica a autorização por perfil nos endpoints de usuários, pacientes e atendimentos. O frontend usa a sessão da API para proteger a navegação e acessar esses recursos.
