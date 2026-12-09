@@ -4,7 +4,9 @@ const { validateIsolatedDatabaseEnvironment } = require('./config/database');
 const { assertDatabaseIdentity, createSequelize, getApplicationTarget } = require('./database/sequelize');
 const { createAuthRouter } = require('./http/auth');
 const { createUsersRouter } = require('./http/users');
+const { createPatientsRouter } = require('./http/patients');
 const { defineUser } = require('./models/user');
+const { definePatient } = require('./models/patient');
 const { createSessions, SessionStoreError } = require('./services/sessions');
 
 function start() {
@@ -35,7 +37,7 @@ function start() {
                     connection.dialectOptions = { connectionTimeoutMillis: 5000, statement_timeout: 10000 };
                 });
                 await assertDatabaseIdentity(database, target);
-                return { User: defineUser(database), sessions: createSessions(database, authConfig) };
+                return { User: defineUser(database), Patient: definePatient(database), sessions: createSessions(database, authConfig) };
             } catch (error) {
                 await database.close();
                 database = undefined;
@@ -49,7 +51,7 @@ function start() {
     }
 
     const http = { config: authConfig, getAuthContext };
-    const app = createApp(createAuthRouter(http), createUsersRouter(http));
+    const app = createApp(createAuthRouter(http), createUsersRouter(http), createPatientsRouter(http));
     const signals = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
     const stop = () => server.close();
     const server = app.listen(config.port, config.host, (error) => {

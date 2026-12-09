@@ -40,11 +40,18 @@ Com as migrations atuais aplicadas no backend, entre como administrador e abra *
 
 Em uma conta operacional, o painel **Perfil e situação** permite confirmar uma mudança de perfil, desativar a conta ou reabrir a ativação. Uma mudança encerra as sessões da conta. A reabertura limpa a senha antiga e volta à situação de espera. Para ativar, siga o procedimento local no README do backend.
 
+### Pacientes
+
+Após a aplicação das migrations pela responsável, entre com o perfil de recepção e abra **Pacientes**. Pesquise antes de cadastrar por nome ou nome social, CPF, CNS ou prontuário. Use a data de nascimento para restringir os resultados. A listagem mascara CPF e CNS. Abra **Ver detalhes** para consultar o cadastro e **Editar cadastro** para corrigi-lo.
+
+Digite ou cole CPF, CNS, DNV, telefone e CEP com ou sem a máscara prevista. A formatação visual é aplicada ao sair do campo quando a entrada tem a quantidade esperada de dígitos. O telefone inclui DDD, com formato brasileiro de fixo ou celular. A edição envia apenas os campos alterados, e o servidor valida os valores antes de gravar.
+
+Para validar com dados sintéticos, cadastre um paciente com nome e data de nascimento conhecidos, marque a ausência de CPF e selecione uma justificativa. Confira o prontuário gerado, recarregue a página, pesquise e edite um campo. Confira a negativa de acesso com os outros perfis e o botão de chegada indisponível. Escolha somente dados sintéticos locais, sem vínculo com pessoas reais.
+
 ### Telas sem integração de dados
 
 | Tela | Prévia sem registro | Rota dependente de registro |
 | --- | --- | --- |
-| Detalhes e edição de paciente | — | `/recepcao/pacientes/:pacienteId`, `/recepcao/pacientes/:pacienteId/editar` |
 | Ficha de triagem | `/enfermagem/ficha` | `/enfermagem/ficha/:atendimentoId` |
 | Registro de triagem | — | `/enfermagem/registros/:atendimentoId` |
 | Atendimento médico | `/medico/atendimento` | `/medico/atendimento/:atendimentoId` |

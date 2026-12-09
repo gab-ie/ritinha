@@ -219,3 +219,30 @@ test('operações sensíveis enviam payloads distintos e um conflito conserva a 
   }
   assert.equal(snapshot(controller).status, 'authenticated');
 });
+
+test('pacientes usam o cliente autenticado com CSRF na gravação e 401 encerra a sessão', async (t) => {
+  const { api, controller } = fixture();
+  api.patients = authApi.patients;
+  const fetch = t.mock.method(globalThis, 'fetch', async (path) => {
+    if (path.endsWith('/revogado')) return Response.json({ error: { code: 'SESSION_REQUIRED' } }, { status: 401 });
+    if (path.endsWith('/conflito')) return Response.json({ error: { code: 'CPF_IN_USE' } }, { status: 409 });
+    return Response.json({ items: [] });
+  });
+  await assert.rejects(controller.requestPatients(''), { status: 401 });
+  assert.equal(fetch.mock.callCount(), 0);
+  await controller.check();
+  await controller.requestPatients('?q=Pessoa+Sintetica');
+  const body = { fullName: 'Pessoa sintética', birthDate: '2000-01-01', documentAbsenceReason: 'nao_possui' };
+  await controller.requestPatients('', { method: 'POST', body });
+  const [read, write] = fetch.mock.calls.map(call => call.arguments);
+  assert.equal(read[0], '/api/patients?q=Pessoa+Sintetica');
+  assert.equal(read[1].headers['X-CSRF-Token'], undefined);
+  assert.equal(read[1].cache, 'no-store');
+  assert.equal(write[0], '/api/patients');
+  assert.equal(write[1].headers['X-CSRF-Token'], 'a'.repeat(43));
+  assert.deepEqual(JSON.parse(write[1].body), body);
+  await assert.rejects(controller.requestPatients('/conflito', { method: 'PATCH', body }), { status: 409, code: 'CPF_IN_USE' });
+  assert.equal(snapshot(controller).status, 'authenticated');
+  await assert.rejects(controller.requestPatients('/revogado'), { status: 401 });
+  assert.equal(snapshot(controller).status, 'unauthenticated');
+});

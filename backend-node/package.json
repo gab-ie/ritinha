@@ -5,7 +5,7 @@
   "main": "src/server.js",
   "scripts": {
     "test": "node --test",
-    "test:integration": "node --test tests/integration/postgresql.integration.js tests/integration/bootstrap-admin.integration.js tests/integration/auth.integration.js tests/integration/user-management.integration.js",
+    "test:integration": "node --test tests/integration/postgresql.integration.js tests/integration/bootstrap-admin.integration.js tests/integration/auth.integration.js tests/integration/user-management.integration.js tests/integration/patients.integration.js",
     "test:migrations": "node --test tests/integration/migrations.integration.js tests/integration/users.integration.js",
     "migrations:status": "node src/database/migrate.js development status",
     "migrations:up": "node src/database/migrate.js development up",

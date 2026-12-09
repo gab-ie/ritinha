@@ -1,6 +1,6 @@
 class ApiError extends Error {
-  constructor(status, retryAfter, code) {
-    super('A requisição de autenticação falhou.');
+  constructor(status, retryAfter, code, message) {
+    super(message ?? 'A requisição à API falhou.');
     this.status = status;
     this.retryAfter = retryAfter;
     this.code = code;
@@ -23,9 +23,9 @@ async function request(path, { method = 'GET', body, csrfToken, signal } = {}) {
   });
   if (!response.ok) {
     const retryAfter = Number(response.headers.get('Retry-After'));
-    const failure = path.startsWith('/api/users') ? await response.json().catch(() => null) : null;
+    const failure = !path.startsWith('/api/auth/') ? await response.json().catch(() => null) : null;
     throw new ApiError(response.status, Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : null,
-      failure?.error?.code);
+      failure?.error?.code, failure?.error?.message);
   }
   if (response.status !== 204) return response.json();
 }
@@ -36,4 +36,5 @@ export const authApi = {
   activity: (csrfToken, signal) => request('/api/auth/session/activity', { method: 'POST', csrfToken, signal }),
   logout: (csrfToken, signal) => request('/api/auth/logout', { method: 'POST', csrfToken, signal }),
   users: (path, options) => request(`/api/users${path}`, options),
+  patients: (path, options) => request(`/api/patients${path}`, options),
 };
