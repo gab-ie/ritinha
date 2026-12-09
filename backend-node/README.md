@@ -237,14 +237,14 @@ A matriz estática em [src/config/permissions.js](src/config/permissions.js) usa
 
 | Perfil | Consulta | Escrita prevista na matriz |
 | --- | --- | --- |
-| Recepção | Identificação e cadastro do paciente. Fila e histórico administrativos. | Cadastrar e atualizar o cadastro do paciente. Registrar chegada. |
+| Recepção | Identificação e cadastro do paciente. Fila e histórico administrativos. | Cadastrar e atualizar o cadastro do paciente. Registrar chegada e cancelar antes da triagem. |
 | Enfermagem | Identificação do paciente, fila e registros de triagem. | Criar, atualizar e finalizar triagem. Classificar risco. |
 | Médico | Identificação do paciente, resumo assistencial da triagem, fila médica, histórico pertinente e registro médico. | Criar, atualizar e finalizar atendimento médico. |
 | Administrador | Cadastros de usuários, itens de estoque e fornecedores. Movimentações e relatórios de estoque. | Criar e editar cadastros de usuários, itens e fornecedores. Registrar entrada, saída e transferência de estoque. |
 
 A regra por perfil é a primeira barreira. Os módulos devem limitar acesso aos registros e campos pertinentes e validar o estado de cada operação. Por exemplo, `pacientes.identificacao.consultar` cobre a projeção mínima de identificação. A recepção tem uma permissão separada de cadastro e seu histórico contém somente dados administrativos. A consulta médica de triagem usa um resumo e a atualização de registros clínicos deve respeitar atribuição, autoria e estado. O cadastro de itens não permite editar saldo diretamente.
 
-Continuam negados cancelamento de atendimento, reabertura ou correção de registros finalizados, consulta de prontuário médico pela enfermagem, acesso excepcional ao histórico, ajuste ou estorno de estoque e exportação de relatórios. Esses fluxos precisam de regras de acesso, estado e rastreabilidade. Permissões de cadastro de usuários não conferem acesso a senha, hash ou mudanças de perfil e situação. Convites, prescrição, gestão de RH e comprovação profissional ficam fora desta etapa.
+A Recepção pode cancelar administrativamente um atendimento que ainda aguarda triagem. Cancelamento em etapas posteriores, reabertura ou correção de registros finalizados, consulta de prontuário médico pela enfermagem, acesso excepcional ao histórico, ajuste ou estorno de estoque e exportação de relatórios ainda dependem de regras de acesso, estado e rastreabilidade. Permissões de cadastro de usuários não conferem acesso a senha, hash ou mudanças de perfil e situação. Convites, prescrição, gestão de RH e comprovação profissional ficam fora desta etapa.
 
 ### Uso nos próximos endpoints
 
@@ -310,7 +310,20 @@ As rotas usam as permissões já existentes de cadastro da recepção. Escritas 
 
 ### Próxima fase assistencial
 
-Atendimento deve ter UUID próprio, FK de paciente, responsável pela chegada, data/hora do banco e estado inicial `aguardando_triagem`. Uma restrição única parcial por paciente pode impedir dois atendimentos ativos mesmo sob concorrência. As transições previstas são **Aguardando triagem → Em triagem → Aguardando consulta → Em consulta → Finalizado**. Cancelamento deve registrar responsável, horário e motivo. Falta definir quem pode cancelar em cada ponto, o tratamento de triagem ou consulta já iniciada e as regras de correção ou reabertura. Triagem e consulta podem referenciar o UUID do atendimento.
+### Registro de chegada e cancelamento
+
+A migration `20261208030000-create-attendances.js` cria `attendances` e `attendance_events`. O atendimento tem UUID próprio e mantém as referências ao paciente e aos responsáveis com chaves estrangeiras restritivas. Chegada, criação e estado inicial `aguardando_triagem` usam valores definidos pelo PostgreSQL. O índice único parcial impede mais de um atendimento nos quatro estados ativos por paciente. Atendimentos finalizados e cancelados ficam no histórico e liberam um novo registro de chegada.
+
+Nesta entrega, a única mudança permitida é de `aguardando_triagem` para `cancelado`. Os motivos disponíveis são `desistencia` e `registro_indevido`. O uso de categorias evita coletar texto potencialmente clínico. Repetir um cancelamento válido responde com o registro original e preserva o motivo, o horário, o responsável e a auditoria. O ciclo clínico futuro continua **Aguardando triagem → Em triagem → Aguardando consulta → Em consulta → Finalizado**. Suas transições precisarão atualizar explicitamente as restrições de transição e de eventos. Reabertura e cancelamento após início da triagem ficam fora desta edição.
+
+| Endpoint | Permissão da Recepção | Entrada e resultado |
+| --- | --- | --- |
+| `GET /api/attendances` | `atendimentos.administrativo.consultar` | Filtros `q` por nome, nome social ou prontuário, `status` e `patientId` opcionais. `page` e `limit` têm padrão 1 e 20, com limite máximo de 50 itens. Retorna `items`, `page`, `limit` e `total`, em ordem decrescente de chegada e UUID. |
+| `GET /api/attendances/:id` | `atendimentos.administrativo.consultar` | Retorna um atendimento. |
+| `POST /api/attendances` | `atendimentos.chegada.registrar` | JSON com `patientId`. Retorna 201 com o registro e cabeçalho `Location`. |
+| `POST /api/attendances/:id/cancel` | `atendimentos.administrativo.cancelar` | JSON com `reason`. Retorna 200 com o cancelamento persistido. |
+
+A projeção devolve os campos administrativos do atendimento e somente UUID, nomes completo e social, nascimento e prontuário do paciente. As escritas exigem origem e CSRF. A transação bloqueia a conta e a sessão do responsável nessa ordem, revalida o acesso e bloqueia o atendimento ao cancelar. O índice parcial coordena as inserções concorrentes. As operações gravam na mesma transação um evento com atendimento, responsável, tipo, estados anterior e posterior e horário. A aplicação pode consultar atendimentos, inserir e atualizar somente as colunas concedidas e anexar eventos. O usuário de aplicação não tem permissões para ler, alterar ou excluir eventos nem para excluir atendimentos.
 
 Pessoas com identidade ou nascimento desconhecidos exigem um fluxo provisório próprio, ainda pendente de aprovação. A proposta é um identificador interno temporário, dados desconhecidos nulos, registro da origem das informações e vinculação posterior por revisão humana com histórico. A revisão deve definir quem autoriza o vínculo e como preservar os registros assistenciais. Este cadastro regular não representa o fluxo provisório nem substitui procedimentos de acolhimento.
 

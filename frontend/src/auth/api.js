@@ -37,4 +37,5 @@ export const authApi = {
   logout: (csrfToken, signal) => request('/api/auth/logout', { method: 'POST', csrfToken, signal }),
   users: (path, options) => request(`/api/users${path}`, options),
   patients: (path, options) => request(`/api/patients${path}`, options),
+  attendances: (path, options) => request(`/api/attendances${path}`, options),
 };

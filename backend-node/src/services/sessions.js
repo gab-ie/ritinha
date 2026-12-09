@@ -24,8 +24,17 @@ function createSessions(sequelize, config, { schema = 'public', clock } = {}) {
         }
     }
 
-    async function find(secret, transaction) {
+    async function find(secret, transaction, { lock = false } = {}) {
         if (!secret) return null;
+        if (lock) {
+            return query(`
+                WITH locked AS MATERIALIZED (
+                    SELECT ${fields} FROM ${table} s WHERE s.token_hash = $key FOR UPDATE OF s
+                ), moment AS MATERIALIZED (SELECT ${now} AS time FROM locked)
+                SELECT ${fields}, moment.time AS server_time
+                FROM locked s CROSS JOIN moment WHERE s.expires_at > moment.time
+            `, { key: sessionKey(secret), ...timing() }, { type: QueryTypes.SELECT, plain: true, transaction });
+        }
         return query(`
             WITH moment AS MATERIALIZED (SELECT ${now} AS time)
             SELECT ${fields}, moment.time AS server_time

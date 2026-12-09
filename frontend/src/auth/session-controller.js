@@ -176,6 +176,7 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
     renew,
     requestUsers: (path, options) => requestAuthenticated(api.users, path, options),
     requestPatients: (path, options) => requestAuthenticated(api.patients, path, options),
+    requestAttendances: (path, options) => requestAuthenticated(api.attendances, path, options),
     tick() {
       if (snapshot.status === 'authenticated') showSession({ renewing: snapshot.renewing, message: snapshot.message });
       else if (snapshot.retryInSeconds) updateLoginRestriction();

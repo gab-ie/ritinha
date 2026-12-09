@@ -1,5 +1,5 @@
 import Login from '../pages/Login';
-import { ReceptionOverview, ReceptionQueue } from '../pages/Reception';
+import { ReceptionAttendance, ReceptionOverview, ReceptionQueue } from '../pages/Reception';
 import { PatientDetails, PatientEdit, PatientList, PatientRegistration } from '../pages/ReceptionPatients';
 import { NursingOverview, TriageQueue, TriageForm, TriageHistory } from '../pages/Nursing';
 import { MedicalOverview, MedicalQueue, MedicalHistory } from '../pages/Medical';
@@ -14,6 +14,7 @@ export const routes = [
   { path: '/', profile: null, render: () => <Login /> },
   { path: receptionPaths.overview, profile: 'recepcao', topbarTitle: 'Visão Geral', render: () => <ReceptionOverview />, menu: { label: 'Visão geral', icon: 'house' } },
   { path: receptionPaths.attendances, profile: 'recepcao', topbarTitle: 'Atendimentos', render: () => <ReceptionQueue />, menu: { label: 'Recepção', icon: 'users' } },
+  { path: receptionPaths.attendance, profile: 'recepcao', topbarTitle: 'Atendimentos', render: () => <ReceptionAttendance />, activePath: receptionPaths.attendances },
   { path: receptionPaths.patients, profile: 'recepcao', topbarTitle: 'Pacientes', render: () => <PatientList />, menu: { label: 'Pacientes', icon: 'user-round' } },
   { path: receptionPaths.newPatient, profile: 'recepcao', topbarTitle: 'Cadastro de Paciente', render: () => <PatientRegistration />, activePath: receptionPaths.patients },
   { path: receptionPaths.patient, profile: 'recepcao', topbarTitle: 'Pacientes', render: () => <PatientDetails />, activePath: receptionPaths.patients },

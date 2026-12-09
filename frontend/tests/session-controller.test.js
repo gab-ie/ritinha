@@ -246,3 +246,44 @@ test('pacientes usam o cliente autenticado com CSRF na gravação e 401 encerra 
   await assert.rejects(controller.requestPatients('/revogado'), { status: 401 });
   assert.equal(snapshot(controller).status, 'unauthenticated');
 });
+
+test('chegada, consultas e cancelamento seguem o contrato autenticado de atendimentos', async (t) => {
+  const { api, controller } = fixture();
+  api.attendances = authApi.attendances;
+  const fetch = t.mock.method(globalThis, 'fetch', async (path) => {
+    if (path.endsWith('/revogado')) return Response.json({ error: { code: 'SESSION_REQUIRED' } }, { status: 401 });
+    if (path.endsWith('/conflito/cancel')) {
+      return Response.json({ error: { code: 'ATTENDANCE_INVALID_TRANSITION' } }, { status: 409 });
+    }
+    return Response.json({ id: 'atendimento-sintetico' });
+  });
+  await assert.rejects(controller.requestAttendances(''), { status: 401 });
+  assert.equal(fetch.mock.callCount(), 0);
+  await controller.check();
+  await controller.requestAttendances('?status=aguardando_triagem&page=2');
+  await controller.requestAttendances('/atendimento-sintetico');
+  const arrival = { patientId: 'paciente-sintetico' };
+  await controller.requestAttendances('', { method: 'POST', body: arrival });
+  const cancel = { reason: 'registro_indevido' };
+  await controller.requestAttendances('/atendimento-sintetico/cancel', { method: 'POST', body: cancel });
+  const [list, detail, create, revoke] = fetch.mock.calls.map(call => call.arguments);
+  assert.equal(list[0], '/api/attendances?status=aguardando_triagem&page=2');
+  assert.equal(detail[0], '/api/attendances/atendimento-sintetico');
+  for (const [, options] of [list, detail]) {
+    assert.equal(options.headers['X-CSRF-Token'], undefined);
+    assert.equal(options.cache, 'no-store');
+  }
+  for (const [[path, options], suffix, body] of [
+    [create, '', arrival], [revoke, '/atendimento-sintetico/cancel', cancel],
+  ]) {
+    assert.equal(path, '/api/attendances' + suffix);
+    assert.equal(options.credentials, 'same-origin');
+    assert.equal(options.headers['X-CSRF-Token'], 'a'.repeat(43));
+    assert.deepEqual(JSON.parse(options.body), body);
+  }
+  await assert.rejects(controller.requestAttendances('/conflito/cancel', { method: 'POST', body: cancel }),
+    { status: 409, code: 'ATTENDANCE_INVALID_TRANSITION' });
+  assert.equal(snapshot(controller).status, 'authenticated');
+  await assert.rejects(controller.requestAttendances('/revogado'), { status: 401 });
+  assert.equal(snapshot(controller).status, 'unauthenticated');
+});

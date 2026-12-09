@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { generatePath, useLocation, useNavigate, useParams } from 'react-router';
 import { useAuth } from '../auth/context';
 import { Button, Card, DataTable, Empty, Field, FormActions, FormGrid, PageHead } from '../components/UI';
-import { ReceptionSummary } from '../components/ReceptionDialogs';
+import { ConfirmArrivalDialog, ReceptionSummary } from '../components/ReceptionDialogs';
 import { states } from '../config/administration';
 import { receptionPaths } from '../config/navigation';
 import { birthDateError, displayBirthDate, formatPatientField, parseBirthDate, patientPayload } from './patient-fields';
@@ -70,6 +70,25 @@ function ReadStatus({ result, retry }) {
   </>;
 }
 
+function PatientArrivalAction({ patient }) {
+  const navigate = useNavigate();
+  const { requestAttendances } = useAuth();
+  const [confirming, setConfirming] = useState(false);
+
+  async function registerArrival(patientId, signal) {
+    const attendance = await requestAttendances('', { method: 'POST', body: { patientId }, signal });
+    if (!signal.aborted) navigate(generatePath(receptionPaths.attendance, { atendimentoId: attendance.id }), {
+      state: { arrivalRegistered: true },
+    });
+  }
+
+  return <>
+    <Button onClick={() => setConfirming(true)}>Registrar chegada</Button>
+    {confirming && <ConfirmArrivalDialog patient={patient} birthDate={displayBirthDate(patient.birthDate)}
+      onDismiss={() => setConfirming(false)} onConfirm={registerArrival} />}
+  </>;
+}
+
 export function PatientList() {
   const [filters, setFilters] = useState({ q: '', birthDate: '', page: 1 });
   const [dateError, setDateError] = useState('');
@@ -112,7 +131,10 @@ export function PatientList() {
                 {!patient.cpfLastFour && !patient.cnsLastFour && '—'}</td>
               <td>{displayBirthDate(patient.birthDate)}</td>
               <td>{patient.recordNumber}</td>
-              <td><Button variant="outline" to={patientPath(patient.id)}>Ver detalhes</Button></td>
+              <td><div className="reception-actions">
+                <Button variant="outline" to={patientPath(patient.id)}>Ver detalhes</Button>
+                <PatientArrivalAction patient={patient} />
+              </div></td>
             </tr>
           ))}
         </DataTable>
@@ -143,6 +165,7 @@ function PatientRecord({ editing = false }) {
     <Card><ReadStatus result={result} retry={retry} /></Card>
   </>;
   if (editing) return <PatientForm patient={patient} key={patient.id} />;
+
   return <>
     <PageHead kicker={false} title={title} action={<BackToPatients />} />
     {state?.saved && <p className="helper-banner" role="status">{state.saved === 'created' ? 'Paciente cadastrado.' : 'Cadastro atualizado.'}</p>}
@@ -161,11 +184,12 @@ function PatientRecord({ editing = false }) {
       ]} />
       <div className="reception-actions">
         <Button variant="outline" to={patientPath(patient.id, true)}>Editar cadastro</Button>
-        <Button disabled>Registrar chegada</Button>
+        <PatientArrivalAction key={patient.id} patient={patient} />
       </div>
     </Card>
     <Card className="reception-history" title="Histórico de atendimentos">
-      <p>O registro de chegada e o histórico estarão disponíveis quando o módulo de atendimentos for integrado.</p>
+      <p>O histórico no cadastro do paciente será integrado em uma próxima etapa.</p>
+      <Button variant="outline" to={receptionPaths.attendances}>Consultar atendimentos</Button>
     </Card>
   </>;
 }

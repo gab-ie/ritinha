@@ -46,10 +46,12 @@ export const adminPreviewPaths = {
 
 const patientsPath = '/recepcao/pacientes';
 const patientPath = `${patientsPath}/:pacienteId`;
+const attendancesPath = '/recepcao/atendimentos';
 
 export const receptionPaths = {
   overview: sectors.recepcao.start,
-  attendances: '/recepcao/atendimentos',
+  attendances: attendancesPath,
+  attendance: `${attendancesPath}/:atendimentoId`,
   patients: patientsPath,
   newPatient: `${patientsPath}/novo`,
   patient: patientPath,

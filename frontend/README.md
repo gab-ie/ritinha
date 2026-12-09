@@ -46,7 +46,13 @@ Após a aplicação das migrations pela responsável, entre com o perfil de rece
 
 Digite ou cole CPF, CNS, DNV, telefone e CEP com ou sem a máscara prevista. A formatação visual é aplicada ao sair do campo quando a entrada tem a quantidade esperada de dígitos. O telefone inclui DDD, com formato brasileiro de fixo ou celular. A edição envia apenas os campos alterados, e o servidor valida os valores antes de gravar.
 
-Para validar com dados sintéticos, cadastre um paciente com nome e data de nascimento conhecidos, marque a ausência de CPF e selecione uma justificativa. Confira o prontuário gerado, recarregue a página, pesquise e edite um campo. Confira a negativa de acesso com os outros perfis e o botão de chegada indisponível. Escolha somente dados sintéticos locais, sem vínculo com pessoas reais.
+Para validar com dados sintéticos, cadastre um paciente com nome e data de nascimento conhecidos, marque a ausência de CPF e selecione uma justificativa. Confira o prontuário gerado, recarregue a página, pesquise e edite um campo. Confira a negativa de acesso com os outros perfis. Escolha somente dados sintéticos locais, sem vínculo com pessoas reais.
+
+### Atendimentos da Recepção
+
+Após a responsável aplicar a sexta migration, entre como recepcionista e abra **Recepção → Registrar chegada**. Pesquise o paciente e escolha **Registrar chegada** na linha correspondente ou nos detalhes do cadastro. No diálogo, confira nome, nascimento e prontuário, marque a confirmação e registre. A página de detalhes deve exibir **Aguardando triagem** e a chegada no horário de Brasília. Recarregue, volte à listagem e localize o atendimento pelo nome ou prontuário.
+
+Tente registrar outra chegada para o mesmo paciente antes de encerrar a primeira. Confira a mensagem de conflito e a existência de um único atendimento ativo. Abra os detalhes, clique em **Cancelar atendimento**, escolha um motivo e confirme. Após recarregar, confira o estado, o motivo e o horário registrados. Use o filtro **Cancelado** para localizar o registro e verifique que uma nova chegada desse paciente passa a ser possível. Com contas dos outros perfis, confira a recusa ao abrir diretamente a URL de detalhe.
 
 ### Telas sem integração de dados
 

@@ -5,7 +5,8 @@ const { hasPermission, permissions } = require('../src/config/permissions');
 const expected = {
     recepcao: [
         'pacientes.identificacao.consultar', 'pacientes.cadastro.consultar', 'pacientes.cadastro.criar',
-        'pacientes.cadastro.atualizar', 'atendimentos.administrativo.consultar', 'atendimentos.chegada.registrar'
+        'pacientes.cadastro.atualizar', 'atendimentos.administrativo.consultar', 'atendimentos.chegada.registrar',
+        'atendimentos.administrativo.cancelar'
     ],
     enfermagem: [
         'pacientes.identificacao.consultar', 'triagens.fila.consultar', 'triagens.registro.consultar',

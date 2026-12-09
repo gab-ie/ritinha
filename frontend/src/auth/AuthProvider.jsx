@@ -66,5 +66,6 @@ export function AuthProvider({ children }) {
     state, login: controller.login, logout: controller.logout, check: controller.check, renew: controller.renew,
     requestUsers: controller.requestUsers,
     requestPatients: controller.requestPatients,
+    requestAttendances: controller.requestAttendances,
   }}>{children}</AuthContext.Provider>;
 }

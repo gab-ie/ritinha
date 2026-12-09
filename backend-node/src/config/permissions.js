@@ -10,6 +10,7 @@ const permissions = Object.freeze({
     'pacientes.cadastro.atualizar': recepcao,
     'atendimentos.administrativo.consultar': recepcao,
     'atendimentos.chegada.registrar': recepcao,
+    'atendimentos.administrativo.cancelar': recepcao,
 
     'triagens.fila.consultar': enfermagem,
     'triagens.registro.consultar': enfermagem,
