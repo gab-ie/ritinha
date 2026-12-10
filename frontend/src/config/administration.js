@@ -18,6 +18,19 @@ export const stockControls = [
   { value: 'lote_validade', label: 'Controle por lote e validade' },
 ];
 
+export const stockUnits = [
+  { value: 'un', label: 'Unidade (un)' },
+  { value: 'cx', label: 'Caixa (cx)' },
+  { value: 'pct', label: 'Pacote (pct)' },
+  { value: 'fr', label: 'Frasco (fr)' },
+  { value: 'amp', label: 'Ampola (amp)' },
+  { value: 'kg', label: 'Quilograma (kg)' },
+  { value: 'g', label: 'Grama (g)' },
+  { value: 'l', label: 'Litro (L)' },
+  { value: 'ml', label: 'Mililitro (mL)' },
+  { value: 'm', label: 'Metro (m)' },
+];
+
 export const movementTypes = [
   { value: 'entrada', label: 'Entrada' },
   { value: 'saida', label: 'Saída' },

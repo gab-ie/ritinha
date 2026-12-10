@@ -109,7 +109,7 @@ function CalendarInput({ type, placeholder, defaultValue, value, onChange, ...pr
 
 export function Field({
   label, name = label, hint, placeholder, type = 'text', options, required = false, multi = false,
-  readOnly = false, disabled = false, defaultValue, value, onChange, inputMode, min, step, pattern, maxLength,
+  readOnly = false, disabled = false, defaultValue, value, onChange, onBlur, inputMode, min, step, pattern, maxLength,
 }) {
   const id = useId();
   const common = { id, name, required, disabled: disabled || readOnly, defaultValue: value === undefined ? defaultValue : undefined, value, onChange };
@@ -120,7 +120,7 @@ export function Field({
       return <option key={value} value={value}>{optionLabel}</option>;
     })}</select><Glyph name="chevron-down" size={15}/></span>
     : type === 'date' || type === 'datetime-local' ? <CalendarInput {...common} type={type} placeholder={placeholder} />
-    : <input {...common} type={type} inputMode={inputMode} min={min} step={step} pattern={pattern} maxLength={maxLength} placeholder={placeholder || ''} />}
+    : <input {...common} onBlur={onBlur} type={type} inputMode={inputMode} min={min} step={step} pattern={pattern} maxLength={maxLength} placeholder={placeholder || ''} />}
   </label>;
 }
 export function Filters({ fields, search, action, actionTo, searchProps }) {

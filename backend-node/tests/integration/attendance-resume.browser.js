@@ -19,6 +19,7 @@ const { createAttendancesRouter } = require('../../src/http/attendances');
 const { createPatientsRouter } = require('../../src/http/patients');
 const { createTriagesRouter } = require('../../src/http/triages');
 const { createConsultationsRouter } = require('../../src/http/consultations');
+const { createInventoryRouter } = require('../../src/http/inventory');
 const { defineAttendance } = require('../../src/models/attendance');
 const { definePatient } = require('../../src/models/patient');
 const { defineTriage } = require('../../src/models/triage');
@@ -26,6 +27,7 @@ const { defineConsultation } = require('../../src/models/consultation');
 const { defineUser } = require('../../src/models/user');
 const { hashPassword } = require('../../src/services/passwords');
 const { createSessions } = require('../../src/services/sessions');
+const { verifyInventory } = require('../fixtures/inventory-browser');
 
 async function until(read, description) {
     const deadline = Date.now() + 8000;
@@ -589,7 +591,10 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                     const sessions = createSessions(sequelize, config, { schema });
                     const auth = { config, getAuthContext: async () => ({ User, Patient, Attendance, Triage, Consultation, sessions }) };
                     app = createApp(createAuthRouter(auth), null, createPatientsRouter(auth),
-                        createAttendancesRouter(auth), createTriagesRouter(auth), createConsultationsRouter(auth));
+                        createAttendancesRouter(auth), createTriagesRouter(auth), createConsultationsRouter(auth), {
+                            suppliers: createInventoryRouter(auth, 'suppliers'),
+                            stockItems: createInventoryRouter(auth, 'stockItems')
+                        });
                     async function login(username) {
                         const headers = { Origin: origin, 'Content-Type': 'application/json' };
                         const res = await fetch(origin + '/api/auth/login', { method: 'POST', headers,
@@ -645,6 +650,11 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                             }), ['', '']);
                         });
                     });
+                    for (const mobile of [false, true]) {
+                        await t.test('fornecedores e estoque com API real no Chrome ' + (mobile ? 'móvel' : 'desktop'), async () => {
+                            await withChrome(executable, browser => verifyInventory(browser, origin, { login, until, mobile, interceptRead }));
+                        });
+                    }
                 } finally {
                     interceptRead.cleanup();
                     await new Promise((done, failed) => server.close(error => error ? failed(error) : done()));

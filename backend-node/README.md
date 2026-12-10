@@ -544,3 +544,79 @@ O Sequelize **6.37.8** depende de `uuid@8.3.2`, afetado pelo aviso moderado GHSA
 - O Express omite `X-Powered-By` e limita o parser JSON a 100 KiB.
 - As respostas de erro e os diagnósticos HTTP usam mensagens controladas. O middleware evita devolver ou registrar corpos de requisição e detalhes da exceção original.
 - O backend autentica contas ativas, limita o acesso às rotas de sessão e oferece os middlewares de autorização. A aplicação das permissões aos endpoints de negócio e a integração com o frontend ficam para etapas futuras.
+
+
+## Entrega 7.1 — Estoque e fornecedores
+
+### Referências e revisão do protótipo
+
+- A Receita Federal mantém os CNPJs numéricos já emitidos e documenta o formato alfanumérico de 14 posições. Os dois formatos são aceitos pelo Rita. [Programa CNPJ Alfanumérico](https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/acoes-e-programas/programas-e-atividades/cnpj-alfanumerico) · [IN RFB nº 2.229/2024](https://normas.receita.fazenda.gov.br/sijut2consulta/link.action?idAto=141102) · [Retificação no DOU](https://pesquisa.in.gov.br/imprensa/servlet/INPDFViewer?captchafield=firstAccess&data=25%2F10%2F2024&jornal=515&pagina=28#page=1)
+- O manual técnico define 12 caracteres de identificação, dois DVs numéricos e cálculo em duas etapas por módulo 11. Cada caractere vale seu código ASCII menos 48, com pesos cíclicos de 2 a 9 da direita para a esquerda. O segundo cálculo inclui o primeiro DV. A entrada aceita formato compacto ou pontuação de apresentação, conserva os zeros iniciais e padroniza as letras em maiúsculas. A validação é matemática e sintática. Existência, titularidade e regularidade fiscal dependem de verificação própria. O Rita não consulta CNPJ ou CEP externamente. [Documentação técnica](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj) · [Manual de cálculo](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/manual-dv-cnpj.pdf) · [Implementação](src/services/inventory-fields.js#L28)
+- As referências locais de Estoque, Fornecedores e seus formulários já previam pesquisa, filtros, tabelas, navegação e ações. Os dados e controles dependiam de propriedades ainda desconectadas da API. No estoque, o seletor de unidades não tinha valores definidos, e localização, saldo e validade dependiam de movimentações. O formulário do fornecedor juntava número e complemento e juntava município e UF. Foram usados campos separados para validação e filtro. O protótipo já delimitava fornecedores como empresas, coerente com pessoas jurídicas brasileiras. A análise também examinou as permissões, os padrões de usuários e pacientes, o layout compartilhado e as grants das migrations anteriores. [Listagens](../frontend/src/pages/Admin.jsx#L64) · [Formulários e detalhes](../frontend/src/pages/AdminForms.jsx#L14) · [Movimentação prevista](../frontend/src/pages/AdminMovement.jsx) · [Permissões](src/config/permissions.js#L36)
+
+### Modelo e integridade
+
+Fornecedor e item são cadastros independentes. Ambos têm UUID primário, revisão UUID e criação e atualização em `TIMESTAMPTZ` gerados pelo servidor. A situação interna é obrigatória e inicia em `ativo`. A mudança para `inativo` preserva a identidade, a unicidade e os vínculos futuros. Pessoa de contato e observações de fornecedor ficaram fora da modelagem desta entrega por decisão de escopo. Os canais institucionais e o endereço podem ser informados conforme conhecidos. [DDL](migrations/20261210030000-create-inventory-catalog.js#L20)
+
+| Entidade | Campo | Tipo PostgreSQL e regra |
+| --- | --- | --- |
+| Fornecedor | Razão social | `VARCHAR(160)` obrigatório, texto com acentos preservados |
+| Fornecedor | Nome fantasia e logradouro | `VARCHAR(160)` cada, opcionais |
+| Fornecedor | CNPJ | `VARCHAR(14)` obrigatório, único e canônico. O banco verifica a forma e a API verifica os DVs |
+| Fornecedor | Telefone, e-mail e CEP | `VARCHAR(11)`, `VARCHAR(254)` e `VARCHAR(8)`, opcionais. Telefone nacional com DDD, domínio do e-mail em minúsculas e CEP com oito dígitos |
+| Fornecedor | Número, complemento, bairro e município | `VARCHAR(20)` para número e `VARCHAR(100)` para os demais, opcionais |
+| Fornecedor | UF | `VARCHAR(2)` opcional, uma das 27 siglas |
+| Item | Código interno | `VARCHAR(32)` obrigatório, único, letras ASCII, dígitos, ponto, sublinhado e hífen. A primeira posição é alfanumérica. Normalizado em maiúsculas e imutável após o cadastro |
+| Item | Nome e descrição | `VARCHAR(160)` obrigatório e `VARCHAR(500)` opcional |
+| Item | Categoria e unidade | `TEXT` obrigatório para ambos, com opções fechadas |
+| Item | Estoque mínimo | `NUMERIC` opcional, não negativo, até nove dígitos inteiros e três decimais. `NULL` indica ausência, e `0` indica um mínimo explicitamente definido |
+| Item | Controle lote e validade | `TEXT` obrigatório, padrão `nenhum`. Mantém as opções `lote`, `validade` e `lote_validade` do protótipo |
+| Ambos | Situação interna | `TEXT` obrigatório, `ativo` ou `inativo` |
+
+Reutilizaram-se as categorias medicamento, insumo e material. A lista inicial de unidades é uma decisão acadêmica. Unidade, caixa, pacote, frasco e ampola exigem mínimo inteiro. Quilograma, grama, litro, mililitro e metro aceitam frações. A API recebe e devolve o mínimo como string decimal com ponto. O frontend exibe vírgula e aceita ponto ou vírgula sem separador de milhar. O `NUMERIC` usa restrições de faixa e escala explícitas para recusar excesso de precisão antes de qualquer arredondamento. O mínimo é parâmetro do catálogo. A situação cadastral registra disponibilidade no Rita. [Opções](../frontend/src/config/administration.js#L8) · [Validação](src/services/inventory-fields.js#L79) · [Formulário e decimal](../frontend/src/pages/inventory-fields.js#L14)
+
+A migration é a décima primeira. Chaves únicas garantem concorrência para CNPJ e código. Os índices atendem ordenação por nome/UUID e filtros por UF ou categoria. A busca textual é por trecho literal sem distinção de maiúsculas e minúsculas. A pesquisa com acentos segue a grafia do texto cadastrado. A reversão usa bloqueio exclusivo, recusa registros ou eventos existentes e aplica `DROP RESTRICT` em esquema vazio. [Índices, grants e reversão](migrations/20261210030000-create-inventory-catalog.js#L45)
+
+### API, autorização e auditoria
+
+| Operação | Fornecedores | Itens | Resposta |
+| --- | --- | --- | --- |
+| Listar | `GET /api/suppliers` | `GET /api/stock-items` | `200 { items, page, limit, total }` |
+| Consultar | `GET /api/suppliers/:id` | `GET /api/stock-items/:id` | `200` com detalhe, revisão e datas |
+| Cadastrar | `POST /api/suppliers` | `POST /api/stock-items` | `201` com registro e `Location` |
+| Atualizar | `PATCH /api/suppliers/:id` | `PATCH /api/stock-items/:id` | `200` com registro atual |
+
+A lista aceita `q`, `situacao`, `page` e `limit`. Fornecedores aceitam também `uf` e `municipio`. Itens aceitam `categoria` e `unidade`. Os padrões são página 1 e 20 por página, com limites de 10.000 páginas e 50 registros por página. Ordena por razão social ou nome, com desempate por UUID. A pesquisa usa razão social, nome fantasia e CNPJ em fornecedores, e nome e código em itens. As respostas usam projeções explícitas. A listagem concentra os campos exibidos, e os detalhes incluem endereço ou parâmetros completos do item. [Consultas](src/services/inventory.js#L39)
+
+O `PATCH` exige `expectedRevision` obtida no detalhe e pelo menos um campo editável. Campos omitidos ficam preservados e `null` limpa um campo opcional. Erros incluem `400` para identificador, paginação ou estrutura inválida, `401` para sessão inválida, `403` para acesso, origem ou CSRF recusado, `404` para cadastro inexistente, `409` para duplicidade ou revisão obsoleta, `415` para escrita sem JSON e `422` para valor inválido. Falhas de infraestrutura seguem as respostas sanitizadas da aplicação. [Router](src/http/inventory.js#L8) · [Escrita e conflito](src/services/inventory.js#L101)
+
+Cada método exige a permissão correspondente de `fornecedores` ou `estoque.itens`. As seis permissões já pertenciam apenas ao perfil admin. A API revalida conta e sessão dentro da transação de leitura ou escrita. Em gravações exige origem autorizada e CSRF. O banco concede leitura e escrita cadastral restrita por coluna e somente inserção nas colunas permitidas da auditoria. Exclusão definitiva, truncamento e leitura da auditoria são vedados à aplicação. A gravação e o evento usam a mesma transação. O evento contém UUID do registro, ator, horário, operação e os nomes dos campos alterados. Um PATCH sem alteração efetiva conserva a revisão e não gera evento. [Permissões](src/config/permissions.js#L36) · [Sessão transacional](src/services/inventory.js#L23) · [Auditoria e privilégios](migrations/20261210030000-create-inventory-catalog.js#L65)
+
+### Integração e revisão preventiva
+
+Fornecedores e Estoque usam os componentes administrativos, cores, estados vazios, filtros e tabelas do Rita. A ficha de fornecedor ganhou consulta de detalhes. Ambas as telas consultam a API ao entrar, após revalidar a sessão ao retornar à aba e ao pedir atualização. Após gravar, abrem o detalhe persistido. A interface mostra CNPJ, telefone, CEP e horários no formato brasileiro e preserva o código interno em edição. Os rascunhos ficam em memória. A revalidação conserva os valores e a ocorrência de conflito apresenta um acesso à versão mais recente em outra aba. As leituras de atualização dispensam renovação de atividade. [Listas e filtros](../frontend/src/pages/AdminForms.jsx#L79) · [Detalhe, edição e retorno à aba](../frontend/src/pages/AdminForms.jsx#L116) · [Sessão](../frontend/src/auth/session-controller.js#L239)
+
+A revisão verificou máscaras, valores vazios, limites decimais, código imutável, acentos, rótulos, navegação, rolagem, mensagens em português e uso do layout compartilhado em desktop e 390 px. Estoque passou a exibir o catálogo e informa a dependência de saldos, lotes, validade e localização. A ação de iniciar uma movimentação saiu das listagens e dos detalhes. A revisão de segurança verificou a matriz dos quatro perfis, dados expostos, validação estrita, origem, CSRF, permissões do papel PostgreSQL, auditoria e concorrência. [Tela administrativa](../frontend/src/pages/Admin.jsx#L64) · [Integração](tests/integration/inventory.integration.js#L28) · [Chrome](tests/fixtures/inventory-browser.js#L3)
+
+### Arquivos da entrega
+
+- Novos no backend. [Décima primeira migration](migrations/20261210030000-create-inventory-catalog.js), [router](src/http/inventory.js), [campos e catálogos](src/services/inventory-fields.js), [serviço](src/services/inventory.js), [integração](tests/integration/inventory.integration.js) e [cenários Chrome](tests/fixtures/inventory-browser.js).
+- Alterados no backend. [Aplicação](src/app.js), [servidor](src/server.js), [comando de integração](package.json), [executor Chrome](tests/integration/attendance-resume.browser.js) e este relatório.
+- Novos no frontend. [Formatação e payload](../frontend/src/pages/inventory-fields.js) e [testes](../frontend/tests/inventory-fields.test.js).
+- Alterados no frontend. [Listagens](../frontend/src/pages/Admin.jsx), [formulários e detalhes](../frontend/src/pages/AdminForms.jsx), [leitura revalidada](../frontend/src/pages/useAttendanceRead.js), [campos compartilhados](../frontend/src/components/UI.jsx), [opções](../frontend/src/config/administration.js), [rotas](../frontend/src/config/routes.jsx), [navegação](../frontend/src/config/navigation.js), [cliente API](../frontend/src/auth/api.js), [provedor de sessão](../frontend/src/auth/AuthProvider.jsx) e [controlador de sessão](../frontend/src/auth/session-controller.js).
+
+### Verificação e roteiro manual
+
+Em 10/12/2026 passaram **232 testes**. Foram 42 testes unitários de backend, 138 testes de integração e migrations, 45 testes de frontend e sete cenários em Chrome. Os 217 testes anteriores estão incluídos. Os dois cenários novos abriram e editaram fornecedores e itens com a API real em 1366 px e 390 px. Também verificaram recarga, recusa aos três perfis assistenciais, preservação de rascunho na revalidação e ausência de dados cadastrais no armazenamento do navegador. A integração verificou concorrência, rollback de gravação e auditoria, privilégios e reversão em esquema vazio e preenchido. Lint, build de produção, sintaxe JavaScript e verificação do diff passaram. Os testes de banco usaram esquemas descartáveis de `rita_test` e dados sintéticos. O Chrome headless usou um perfil descartável fora da restrição que impedia sua inicialização. A validação manual da responsável permanece pendente. [Integração](tests/integration/inventory.integration.js) · [Cenários Chrome](tests/integration/attendance-resume.browser.js#L653)
+
+1. Abra o Chrome com o frontend e a API de teste, as onze migrations em esquema descartável de `rita_test` e contas sintéticas para os quatro perfis.
+2. Como admin, cadastre fornecedores sintéticos com `00.000.001/0000-55` e o exemplo oficial `12.ABC.345/01DE-35`. Confirme a apresentação, tente um DV errado e repita um CNPJ com outra capitalização ou sem pontuação. Pesquise pelo CNPJ e filtre por município, UF e situação. Edite e limpe um contato. Recarregue o detalhe e confira os dados.
+3. Cadastre um item em kg com mínimo `0,125`. Confirme a busca por nome e código, os filtros, a apresentação do mínimo e a ausência de saldo. Tente um negativo, quatro casas decimais e uma fração em unidade indivisível. Edite para zero, depois limpe o mínimo e confira a diferença no detalhe.
+4. Abra um cadastro em duas sessões administrativas. Inicie um rascunho em uma sessão e salve uma alteração pela outra. Volte à aba do rascunho e confirme a indicação de conflito. Verifique que o rascunho foi preservado e que o salvamento obsoleto é recusado. Repita navegação, consulta e edição em largura móvel.
+5. Como Recepção, Enfermagem e Medicina, abra os endereços administrativos diretamente e confirme a recusa. Verifique o estado vazio com filtro sem correspondência e use Atualizar lista após voltar ao cadastro.
+
+### Limites e preparação para a Entrega 7.2
+
+A Entrega 7.2 deverá definir lotes, locais, saldos, movimentações e o vínculo entre entradas e fornecedores. Antes de permitir uma mudança de situação ou unidade com movimentações existentes, a transação deverá verificar lotes ativos, saldo físico e disponível, reservas e operações pendentes conforme as regras então definidas. A desativação deverá impedir novos lançamentos incompatíveis preservando as referências históricas. A reativação deverá verificar a configuração de unidade, lote e validade aplicável. Compras, faturamento, gestão financeira, consultas fiscais externas e análise de conformidade regulatória integral ficam fora do escopo acadêmico desta entrega.
+
+A branch é `feature/backend-node` e o HEAD é `5cc053cc6059463fc214850242526e1a47d1fca6`. A implementação está na árvore de trabalho com índice vazio. O Git registra 24 commits alcançáveis no repositório e 19 após `d4e8dba`, a base técnica do frontend. Nenhum commit, merge ou push foi feito nesta entrega. A validação manual da responsável precede o próximo commit.

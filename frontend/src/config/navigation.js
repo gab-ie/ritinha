@@ -34,14 +34,9 @@ export const adminCreatePaths = {
 export const adminRecordPaths = {
   item: `${adminListPaths.estoque}/:itemId`,
   editItem: `${adminListPaths.estoque}/:itemId/editar`,
+  supplier: `${adminListPaths.fornecedores}/:fornecedorId`,
   editSupplier: `${adminListPaths.fornecedores}/:fornecedorId/editar`,
   editUser: `${adminListPaths.usuarios}/:userId/editar`,
-};
-
-export const adminPreviewPaths = {
-  item: `${adminListPaths.estoque}/detalhes`,
-  editItem: `${adminListPaths.estoque}/editar`,
-  editSupplier: `${adminListPaths.fornecedores}/editar`,
 };
 
 const patientsPath = '/recepcao/pacientes';

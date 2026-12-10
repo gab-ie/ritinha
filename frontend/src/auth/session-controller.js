@@ -241,6 +241,8 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
     requestAttendances: (path, options) => requestAuthenticated(api.attendances, path, options),
     requestTriages: (path, options) => requestAuthenticated(api.triages, path, options),
     requestConsultations: (path, options) => requestAuthenticated(api.consultations, path, options),
+    requestSuppliers: (path, options) => requestAuthenticated(api.suppliers, path, options),
+    requestStockItems: (path, options) => requestAuthenticated(api.stockItems, path, options),
     tick() {
       if (session && sessionClock(session, clock()).expired) expire();
       else if (snapshot.status === 'authenticated') showSession({ renewing: snapshot.renewing, message: snapshot.message });

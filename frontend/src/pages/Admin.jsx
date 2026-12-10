@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Button, Card, Empty, Field, FormGrid, Glyph, Stats } from '../components/UI';
 import { AdminHeading, AdminRecordLink, AdminRules, AdminTable } from '../components/AdminUI';
-import { accountStatuses, categories, movementTypes, optionLabel, profiles, recordOptions, registrationStatuses } from '../config/administration';
+import { accountStatuses, categories, movementTypes, optionLabel, profiles, recordOptions, registrationStatuses, states, stockUnits } from '../config/administration';
 import { adminCreatePaths, adminRecordPaths } from '../config/navigation';
 import { displayCalendarInput, readFilterValues } from '../config/dates';
+import { displayCnpj, displayMinimum, displayPhone } from './inventory-fields';
 import '../styles/admin-forms.css';
 
 const overviewIndicators = [
@@ -43,10 +44,6 @@ export function AdminOverview({ indicadores, movimentacoes = [], alertas }) {
   </>;
 }
 
-const stockIndicators = [
-  ['estoqueBaixo', 'Itens com estoque baixo'], ['vencimento', 'Próximos do vencimento'],
-  ['bloqueados', 'Itens com lote bloqueado'], ['disponiveis', 'Itens com saldo disponível'],
-];
 const movementIndicators = [
   ['entradas', 'Entradas'], ['saidas', 'Saídas'], ['transferencias', 'Transferências'], ['ajustes', 'Ajustes de estoque'],
 ];
@@ -59,15 +56,17 @@ const supplierInfo = [
 
 const lists = {
   estoque: {
-    title: 'Estoque', description: 'Consulta e gerenciamento dos itens armazenados na unidade.',
+    title: 'Estoque', description: 'Consulta e gerenciamento do catálogo de itens da unidade.',
     searchLabel: 'Produto ou código interno', search: 'Buscar por produto ou código interno', searchIcon: true,
-    heading: 'Posição de estoque', info: 'Consulte os saldos consolidados e os detalhes por lote e local.',
-    columns: ['Produto', 'Categoria', 'Unidade de medida', 'Saldo disponível', 'Estoque mínimo', 'Validade mais próxima', 'Situação', 'Ações'],
+    heading: 'Catálogo de itens', info: 'Saldos, lotes, validade e localização estarão disponíveis com as movimentações.',
+    columns: ['Produto / código', 'Categoria', 'Unidade de medida', 'Estoque mínimo', 'Situação', 'Ações'],
     empty: 'Nenhum item encontrado', emptyDescription: 'Os produtos cadastrados serão exibidos aqui.', icon: 'package',
-    action: 'Novo item', summary: 'Resumo do estoque', indicators: stockIndicators,
+    action: 'Novo item',
     cells: row => [
-      row.nome, optionLabel(categories, row.categoria), row.unidade, row.saldoDisponivel, row.estoqueMinimo, displayCalendarInput(row.validadeMaisProxima) || null,
-      row.situacaoEstoque, <AdminRecordLink path={adminRecordPaths.item} param="itemId" id={row.id}>Ver detalhes</AdminRecordLink>,
+      <>{row.nome}<br /><small>{row.codigoInterno}</small></>, optionLabel(categories, row.categoria),
+      optionLabel(stockUnits, row.unidade), displayMinimum(row.estoqueMinimo),
+      optionLabel(registrationStatuses, row.situacao),
+      <AdminRecordLink path={adminRecordPaths.item} param="itemId" id={row.id}>Ver detalhes</AdminRecordLink>,
     ],
   },
   movimentacoes: {
@@ -76,7 +75,7 @@ const lists = {
     heading: 'Histórico de movimentações', info: 'Consulte as entradas, saídas, transferências e ajustes registrados.',
     columns: ['Data e hora', 'Tipo de movimentação', 'Produto', 'Quantidade', 'Origem / destino', 'Situação', 'Ações'],
     empty: 'Nenhuma movimentação encontrada', emptyDescription: 'Os registros de entrada, saída, transferência e ajuste serão exibidos aqui.', icon: 'arrow-left-right',
-    action: 'Nova movimentação', summary: 'Resumo das movimentações', indicators: movementIndicators,
+    summary: 'Resumo das movimentações', indicators: movementIndicators,
     cells: row => [
       displayCalendarInput(row.dataHora) || null, optionLabel(movementTypes, row.tipo), row.produto, row.quantidade, row.origemDestino, row.situacao,
       <AdminRecordLink path={adminRecordPaths.item} param="itemId" id={row.itemId}>Ver item</AdminRecordLink>,
@@ -90,9 +89,10 @@ const lists = {
     empty: 'Nenhum fornecedor cadastrado', emptyDescription: 'Os fornecedores cadastrados serão exibidos aqui.', icon: 'truck',
     action: 'Novo fornecedor',
     cells: row => [
-      [row.razaoSocial, row.nomeFantasia].filter(Boolean).join(' / '), row.cnpj, row.municipioUf, row.telefone || row.email,
+      [row.razaoSocial, row.nomeFantasia].filter(Boolean).join(' / '), displayCnpj(row.cnpj),
+      [row.municipio, row.uf].filter(Boolean).join(' / ') || null, displayPhone(row.telefone) || row.email,
       optionLabel(registrationStatuses, row.situacao),
-      <AdminRecordLink path={adminRecordPaths.editSupplier} param="fornecedorId" id={row.id}>Editar</AdminRecordLink>,
+      <AdminRecordLink path={adminRecordPaths.supplier} param="fornecedorId" id={row.id}>Ver detalhes</AdminRecordLink>,
     ],
   },
   usuarios: {
@@ -123,12 +123,11 @@ function PeriodField({ label, startName, endName }) {
   </div>;
 }
 
-function ListFields({ kind, locais, localidades, situacoes, origensDestinos }) {
-  if (kind === 'estoque') return <FormGrid columns={4}>
-    <Field name="categoria" label="Categoria ou tipo de item" placeholder="Selecionar categoria" options={categories} />
-    <Field name="localId" label="Localização física" placeholder="Selecionar localização" options={recordOptions(locais)} disabled={!locais.length} />
-    <Field name="situacao" label="Situação do estoque" placeholder="Selecionar situação" options={situacoes} disabled={!situacoes.length} />
-    <PeriodField label="Período de validade" startName="validadeInicial" endName="validadeFinal" />
+function ListFields({ kind, situacoes, origensDestinos }) {
+  if (kind === 'estoque') return <FormGrid columns={3}>
+    <Field name="categoria" label="Categoria" placeholder="Todas as categorias" options={categories} />
+    <Field name="unidade" label="Unidade de medida" placeholder="Todas as unidades" options={stockUnits} />
+    <Field name="situacao" label="Situação cadastral" placeholder="Todas as situações" options={registrationStatuses} />
   </FormGrid>;
 
   if (kind === 'movimentacoes') return <FormGrid columns={4}>
@@ -138,9 +137,10 @@ function ListFields({ kind, locais, localidades, situacoes, origensDestinos }) {
     <Field name="origemDestino" label="Origem / destino" placeholder="Selecionar origem ou destino" options={origensDestinos} disabled={!origensDestinos.length} />
   </FormGrid>;
 
-  if (kind === 'fornecedores') return <FormGrid columns={2}>
+  if (kind === 'fornecedores') return <FormGrid columns={3}>
     <Field name="situacao" label="Situação cadastral" placeholder="Todas as situações" options={registrationStatuses} />
-    <Field name="localidadeId" label="Município / UF" placeholder="Selecionar localidade" options={localidades} disabled={!localidades.length} />
+    <Field name="municipio" label="Município" />
+    <Field name="uf" label="UF" placeholder="Todas as UFs" options={states} />
   </FormGrid>;
 
   return <FormGrid columns={2}>
@@ -149,7 +149,7 @@ function ListFields({ kind, locais, localidades, situacoes, origensDestinos }) {
   </FormGrid>;
 }
 
-export function AdminList({ kind, registros = [], indicadores, locais = [], localidades = [], situacoes = [], origensDestinos = [], onFilter, notice, pagination }) {
+export function AdminList({ kind, registros = [], indicadores, situacoes = [], origensDestinos = [], onFilter, notice, pagination, onRefresh, filtered }) {
   const list = lists[kind];
 
   function filter(event) {
@@ -161,7 +161,7 @@ export function AdminList({ kind, registros = [], indicadores, locais = [], loca
   return <>
     <AdminHeading title={list.title} description={list.description} />
     <Card className="admin-filter-card">
-      <form className="admin-list-filters" onChange={kind === 'usuarios' ? undefined : filter} onSubmit={filter}>
+      <form className="admin-list-filters" onChange={kind === 'movimentacoes' ? filter : undefined} onSubmit={filter}>
         <div className="admin-search-row">
           <label className="field">
             <span>{list.searchLabel}</span>
@@ -170,14 +170,16 @@ export function AdminList({ kind, registros = [], indicadores, locais = [], loca
               <input type="search" name="busca" placeholder={list.search} />
             </span>
           </label>
-          <Button icon="plus" to={adminCreatePaths[kind]}>{list.action}</Button>
+          {list.action && <Button icon="plus" to={adminCreatePaths[kind]}>{list.action}</Button>}
         </div>
-        <ListFields kind={kind} locais={locais} localidades={localidades} situacoes={situacoes} origensDestinos={origensDestinos} />
-        {kind === 'usuarios' && <Button type="submit" variant="outline" icon="filter">Aplicar filtros</Button>}
+        <ListFields kind={kind} situacoes={situacoes} origensDestinos={origensDestinos} />
+        {kind !== 'movimentacoes' && <Button type="submit" variant="outline" icon="filter" data-session-control={onRefresh ? true : undefined}>Aplicar filtros</Button>}
       </form>
     </Card>
-    <Card title={list.heading} description={list.info} className="admin-list-card">
-      {notice ?? <AdminTable label={list.heading} columns={list.columns} icon={list.icon} title={list.empty} description={list.emptyDescription}
+    <Card title={list.heading} description={list.info} className="admin-list-card"
+      action={onRefresh && <Button variant="outline" data-session-control onClick={onRefresh}>Atualizar lista</Button>}>
+      {notice ?? <AdminTable label={list.heading} columns={list.columns} icon={list.icon}
+        title={filtered ? 'Nenhum resultado para os filtros' : list.empty} description={filtered ? 'Altere os filtros para pesquisar novamente.' : list.emptyDescription}
         rows={registros.map(row => ({ id: row.id, cells: list.cells(row) }))} />}
       {pagination}
     </Card>
