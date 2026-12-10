@@ -69,7 +69,7 @@ export const nursingPaths = {
 export const medicalPaths = {
   overview: sectors.medico.start,
   queue: '/medico/fila',
-  form: '/medico/atendimento/:atendimentoId?',
+  form: '/medico/atendimento/:consultationId?',
   history: '/medico/historico',
   record: '/medico/registro/:atendimentoId?',
 };

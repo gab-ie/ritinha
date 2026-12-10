@@ -1,28 +1,36 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
-import { Button, Card, FormGrid } from '../components/UI';
-import { ClinicalField, ClinicalHeading, ClinicalRecordUnavailable, ClinicalSummary, ClinicalTable } from '../components/ClinicalUI';
+import { useAuth } from '../auth/context';
+import { Button, Card, Field, FormGrid } from '../components/UI';
+import { ClinicalHeading, ClinicalRecordUnavailable, ClinicalSummary } from '../components/ClinicalUI';
+import { attendanceStatuses, displayAttendanceTime } from '../config/attendances';
+import { consultationError } from '../config/consultations';
 import { medicalPaths } from '../config/navigation';
-import { displayCalendarInput } from '../config/dates';
-import { TriageSummary } from './Medical';
+import { DeclaredRisk, MedicalHistory, MedicalReadStatus } from './Medical';
+import { medicalDraft, medicalPatch } from './medical-record';
+import { displayBirthDate } from './patient-fields';
+import { allergyOptions, measurementDisplay, measurements } from './triage-record';
+import { useApiRead } from './useAttendanceRead';
 
 const sections = [
-  ['subjetivo', 'S', 'Subjetivo', 'Subjetivo • Anamnese', 'Relato do paciente e antecedentes relevantes para a consulta.'],
-  ['objetivo', 'O', 'Objetivo', 'Objetivo • Exame físico', 'Medições, achados observados e exames complementares.'],
-  ['avaliacao', 'A', 'Avaliação', 'Avaliação médica', 'Problemas, hipóteses e classificação diagnóstica da consulta.'],
-  ['plano', 'P', 'Plano e conduta', 'Plano e conduta', 'Decisões, solicitações e acompanhamento.'],
-  ['finalizacao', '', 'Finalização', 'Finalização do atendimento'],
+  ['subjetivo', 'S', 'Subjetivo', 'Subjetivo • Anamnese'],
+  ['objetivo', 'O', 'Objetivo', 'Objetivo • Exame físico'],
+  ['avaliacao', 'A', 'Avaliação', 'Avaliação médica'],
+  ['plano', 'P', 'Plano e conduta', 'Plano e conduta'],
+  ['registro', '', 'Registro', 'Registro do atendimento'],
 ];
 
-const vitals = [
-  ['pressaoSistolica', 'PAS (mmHg)'], ['pressaoDiastolica', 'PAD (mmHg)'],
-  ['frequenciaCardiaca', 'FC (bpm)'], ['frequenciaRespiratoria', 'FR (irpm)'],
-  ['saturacaoO2', 'SpO₂ (%)'], ['temperaturaC', 'Temp. (°C)'], ['pesoKg', 'Peso (kg)'], ['alturaCm', 'Altura (cm)'],
-];
-const nursingVitals = [
-  ['PA', 'pressaoArterial', 'mmHg'], ['FC', 'frequenciaCardiaca', 'bpm'], ['FR', 'frequenciaRespiratoria', 'irpm'],
-  ['SpO₂', 'saturacaoO2', '%'], ['Temperatura', 'temperaturaC', '°C'],
-];
+const labels = {
+  reason: 'Motivo da consulta', presentIllness: 'História da doença atual', reportedSymptoms: 'Sintomas relatados',
+  personalHistory: 'Antecedentes pessoais relevantes', familyHistory: 'Antecedentes familiares relevantes',
+  currentMedications: 'Medicamentos em uso', allergies: 'Alergias e reações adversas',
+  physicalExam: 'Exame físico', clinicalFindings: 'Achados clínicos observados', examResults: 'Exames complementares e resultados',
+  identifiedProblems: 'Problemas e condições identificados', diagnosticHypotheses: 'Hipóteses diagnósticas',
+  diagnosis: 'Diagnóstico estabelecido, quando houver', icd10Code: 'Código CID-10',
+  management: 'Conduta médica', requestedExams: 'Exames solicitados', instructions: 'Orientações ao paciente',
+  followUpInterval: 'Prazo / intervalo', followUpDate: 'Data prevista', followUpService: 'Serviço / profissional',
+  followUpNotes: 'Observações para o acompanhamento',
+};
 
 function SoapNavigation() {
   const [current, setCurrent] = useState(() => window.location.hash.slice(1) || 'subjetivo');
@@ -39,181 +47,223 @@ function SoapNavigation() {
   </nav>;
 }
 
-function SoapSection({ section, children, action, description }) {
-  const [id, letter, , title, subtitle] = section;
+function SoapSection({ index, children }) {
+  const [id, letter, , title] = sections[index];
   return <div id={id} className="clinical-soap-anchor" tabIndex={-1}>
     <Card className={letter ? 'clinical-soap-card' : ''}
-      title={<>{letter && <span className="clinical-soap-letter" aria-hidden="true">{letter}</span>}{title}</>}
-      description={description ?? subtitle} action={action}>
+      title={<>{letter && <span className="clinical-soap-letter" aria-hidden="true">{letter}</span>}{title}</>}>
       {children}
     </Card>
   </div>;
 }
 
-function NursingMeasurements({ triagem }) {
-  return <div className="clinical-nursing-measurement">
-    <div>
-      <h3>Última aferição • enfermagem</h3>
-      {!nursingVitals.some(([, key]) => triagem?.[key] != null && triagem[key] !== '') && <p>Nenhuma aferição registrada</p>}
-      <small>Registro: {displayCalendarInput(triagem?.dataHoraAfericao) || '—'} • somente leitura</small>
+function TriageSummary({ triage }) {
+  const data = triage.clinical;
+  const allergy = allergyOptions.find(item => item.value === data.allergyStatus)?.label;
+  const recorded = value => value ?? 'Não registrado';
+  return <Card title="Resumo da triagem" className="clinical-triage-summary" description="Fonte: Enfermagem"
+    action={<span className="clinical-badge">Somente leitura</span>}>
+    <div className="clinical-triage-columns">
+      <ClinicalSummary fields={[
+        ['Queixa principal', recorded(data.chiefComplaint)], ['Relato complementar', recorded(data.narrative)],
+        ['Início dos sintomas', recorded(data.symptomOnset)], ['Duração dos sintomas', recorded(data.symptomDuration)],
+        ['Alergias', recorded(allergy)], ['Detalhes de alergias', recorded(data.allergyDetails)],
+        ['Antecedentes', recorded(data.relevantHistory)], ['Observações', recorded(data.observations)],
+      ]} />
+      <ClinicalSummary fields={[
+        ['Classificação declarada', <DeclaredRisk code={data.riskClassification} />],
+        ['Protocolo declarado', recorded(data.riskProtocol)], ['Observações da classificação', recorded(data.riskNotes)],
+        ['Profissional de Enfermagem', triage.professionalName], ['Classificação registrada em', displayAttendanceTime(triage.riskClassifiedAt)],
+        ['Início da triagem', displayAttendanceTime(triage.startedAt)], ['Conclusão da triagem', displayAttendanceTime(triage.finalizedAt)],
+      ]} />
     </div>
-    <ClinicalSummary fields={nursingVitals.map(([label, key, unit]) => [label, `${triagem?.[key] ?? '—'} ${unit}`])} />
-  </div>;
-}
-
-function ClinicalRequest({ title, columns, emptyTitle, rows, readOnly, actionLabel = 'Adicionar', children }) {
-  return <section className="clinical-request">
-    <div className="clinical-inline-heading"><h3>{title}</h3>
-      {!readOnly && <Button icon="plus" variant="outline" disabled>{actionLabel}</Button>}
+    <div className="clinical-nursing-measurement">
+      <h3>Medições registradas pela Enfermagem</h3>
+      <ClinicalSummary fields={measurements.map(([name, label, unit]) => [label, measurementDisplay(data[name], unit)])} />
+      <div className="clinical-measurement-notes">
+        <ClinicalSummary fields={[[ 'Observações das medições', recorded(data.measurementNotes) ]]} />
+      </div>
     </div>
-    {children}
-    <ClinicalTable size="compact" label={title} columns={columns} rows={rows} emptyTitle={emptyTitle} />
-  </section>;
+  </Card>;
 }
 
-function DiagnosticClassification({ codigos = [], readOnly }) {
-  return <section className="clinical-classification">
-    <h3>Classificação diagnóstica</h3>
-    {!readOnly && <div className="clinical-diagnostic-controls">
-      <fieldset className="clinical-code-system" aria-label="Sistema de classificação diagnóstica">
-        <label><input type="radio" name="sistemaDiagnostico" value="cid10" defaultChecked /><span>CID-10</span></label>
-        <label><input type="radio" name="sistemaDiagnostico" value="ciap2" /><span>CIAP-2</span></label>
-      </fieldset>
-      <ClinicalField name="buscaDiagnostico" label="Código ou descrição" type="search" placeholder="Pesquisar por código ou descrição" />
-      <Button icon="plus" disabled>Adicionar código</Button>
-    </div>}
-    <ClinicalTable label="Classificações diagnósticas" size="compact" columns={['Código', 'Descrição', 'Classificação']}
-      rows={codigos.map(item => ({ id: item.id, cells: [item.codigo, item.descricao, item.classificacao] }))}
-      emptyTitle="Nenhum código adicionado." />
-  </section>;
+export function MedicalRecord({ readOnly = false }) {
+  const { consultationId } = useParams();
+  if (readOnly) return <MedicalHistory />;
+  if (!consultationId) return <ClinicalRecordUnavailable title="Atendimento Médico" back={medicalPaths.queue} backLabel="Voltar para fila" />;
+  return <ConsultationRecord key={consultationId} id={consultationId} />;
 }
 
-function MedicalPlan({ field, consulta, readOnly }) {
-  const requestRows = items => items?.map(item => ({ id: item.id, cells: [item.nome] }));
-
+function ConsultationRecord({ id }) {
+  const { requestConsultations } = useAuth();
+  const path = '/' + encodeURIComponent(id);
+  const { result, retry } = useApiRead(requestConsultations, path, { refreshOnResume: true });
+  const [initial, setInitial] = useState(null);
+  const unavailable = [401, 403, 404].includes(result?.error?.status);
+  if (unavailable && initial) setInitial(null);
+  if (!initial && result?.data) setInitial(result.data);
   return <>
-    {field('condutaMedica', 'Conduta médica', { multi: true, placeholder: 'Registrar a conduta definida para esta consulta' })}
-    <FormGrid columns={2}>
-      <ClinicalRequest title="Solicitação de exames" columns={['Item solicitado']} rows={requestRows(consulta?.exames)}
-        emptyTitle="Nenhum exame solicitado." readOnly={readOnly}>
-        {!readOnly && field('buscaExame', 'Exame', { type: 'search', placeholder: 'Pesquisar exame' })}
-      </ClinicalRequest>
-      <ClinicalRequest title="Procedimentos e intervenções" columns={['Item solicitado']} rows={requestRows(consulta?.procedimentos)}
-        emptyTitle="Nenhum procedimento adicionado." readOnly={readOnly}>
-        {!readOnly && field('buscaProcedimento', 'Procedimento ou intervenção', { type: 'search', placeholder: 'Pesquisar procedimento ou intervenção' })}
-      </ClinicalRequest>
-    </FormGrid>
-    <ClinicalRequest title="Encaminhamentos" columns={['Especialidade / serviço', 'Justificativa']}
-      rows={consulta?.encaminhamentos?.map(item => ({ id: item.id, cells: [item.servico, item.justificativa] }))}
-      emptyTitle="Nenhum encaminhamento adicionado." readOnly={readOnly} actionLabel="Adicionar encaminhamento">
-      {!readOnly && <FormGrid columns={2}>
-        {field('buscaServicoEncaminhamento', 'Especialidade ou serviço', { type: 'search', placeholder: 'Pesquisar especialidade ou serviço' })}
-        {field('justificativaEncaminhamento', 'Justificativa do encaminhamento')}
-      </FormGrid>}
-    </ClinicalRequest>
-    {field('orientacoesPaciente', 'Orientações ao paciente', { multi: true, placeholder: 'Registrar orientações, cuidados e sinais de alerta abordados na consulta' })}
-    <section className="clinical-request">
-      <h3>Retorno e acompanhamento</h3>
-      <FormGrid>
-        {field('prazoRetorno', 'Prazo / intervalo', { placeholder: 'Informar prazo' })}
-        {field('dataPrevistaRetorno', 'Data prevista', { type: 'date' })}
-        {field('servicoRetorno', 'Serviço / profissional', { placeholder: 'Informar serviço ou profissional' })}
-      </FormGrid>
-      {field('observacoesRetorno', 'Observações para o acompanhamento')}
-    </section>
+    <ClinicalHeading title="Atendimento Médico"
+      action={<Button variant="outline" icon="arrow-left" to={medicalPaths.queue}>Voltar para fila</Button>} />
+    {!initial || unavailable ? <Card><MedicalReadStatus result={result} retry={retry} /></Card>
+      : <ConsultationEditor initial={initial} result={result} retry={retry} path={path}
+        onAccessLost={() => { setInitial(null); retry(); }} />}
   </>;
 }
 
-export function MedicalRecord({ atendimento, readOnly = false }) {
-  const { atendimentoId } = useParams();
-  const back = readOnly ? medicalPaths.history : medicalPaths.queue;
-  const backLabel = readOnly ? 'Voltar ao histórico' : 'Voltar para fila';
+function ConsultationEditor({ initial, result, retry, path, onAccessLost }) {
+  const { state, requestConsultations } = useAuth();
+  const [record, setRecord] = useState(initial);
+  const [draft, setDraft] = useState(() => medicalDraft(initial.clinical));
+  const [feedback, setFeedback] = useState(null);
+  const [pending, setPending] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const request = useRef(null);
+  useEffect(() => () => request.current?.abort(), []);
 
-  if (atendimentoId !== undefined &&
-    (!atendimentoId.trim() || atendimento?.id == null || String(atendimento.id) !== atendimentoId || (readOnly && !atendimento.consulta))) {
-    return <ClinicalRecordUnavailable title="Atendimento Médico" back={back} backLabel={backLabel} selected={Boolean(atendimentoId.trim())} />;
+  const latest = result?.data;
+  const newer = latest && latest.version > record.version;
+  const previous = medicalDraft(record.clinical);
+  const changed = Object.keys(draft).filter(name => draft[name] !== previous[name]);
+  const dirty = changed.length > 0;
+  const syncRequired = conflict || Boolean(newer);
+  const locked = pending || state.status !== 'authenticated';
+  const compared = newer ? medicalDraft(latest.clinical) : null;
+  const overlaps = compared ? changed.filter(name => compared[name] !== previous[name] && compared[name] !== draft[name]) : [];
+
+  function load(source, keepLocal = false) {
+    const saved = medicalDraft(source.clinical);
+    for (const name of keepLocal ? changed : []) saved[name] = draft[name];
+    setRecord(source);
+    setDraft(saved);
+    setConflict(false);
+    setFeedback(null);
+  }
+  if (newer && !dirty && !pending && !conflict) load(latest);
+
+  async function save(event) {
+    event.preventDefault();
+    if (!dirty || locked || syncRequired || !latest || request.current) return;
+    let body;
+    try {
+      body = medicalPatch(record, draft);
+    } catch (error) {
+      setFeedback({ error: error.message });
+      return;
+    }
+    const abort = new AbortController();
+    request.current = abort;
+    setPending(true);
+    setFeedback(null);
+    try {
+      const saved = await requestConsultations(path, { method: 'PATCH', body, signal: abort.signal });
+      if (!abort.signal.aborted) {
+        load(saved);
+        setFeedback({ success: 'Rascunho salvo.' });
+      }
+    } catch (error) {
+      if (abort.signal.aborted) return;
+      if (error.status === 404) return onAccessLost();
+      if (error.status === 409) setConflict(true);
+      if (error.status === 409 || !error.status || error.status >= 500) retry();
+      setFeedback({ error: consultationError(error, 'save') });
+    } finally {
+      request.current = null;
+      if (!abort.signal.aborted) setPending(false);
+    }
   }
 
-  const record = atendimentoId ? atendimento : undefined;
-  const { paciente, triagem, consulta, dataHoraAtendimento, profissionalResponsavel } = record ?? {};
-  const field = (name, label, props) => <ClinicalField key={name} name={name} label={label} value={consulta?.[name]} readOnly={readOnly} {...props} />;
-  const Form = record && !readOnly ? 'form' : 'div';
+  function field(name, props = {}) {
+    return <Field name={name} label={labels[name]} value={draft[name]} multi={!props.type}
+      onChange={event => {
+        const value = event.target.value;
+        setDraft(current => ({ ...current, [name]: value }));
+        setFeedback(null);
+      }} {...props} />;
+  }
 
+  const { attendance, professional, startedAt, updatedAt } = record;
+  const { patient } = attendance;
+  const registration = professional.registration ? `${professional.council}-${professional.state} ${professional.registration}` : 'Não informado';
   return <>
-    <ClinicalHeading title="Atendimento Médico"
-      description={readOnly ? `Registro clínico • Atendimento: ${atendimentoId ?? '—'} • Somente leitura` : 'Prontuário eletrônico • consulta médica'}
-      action={<Button variant="outline" icon="arrow-left" to={back}>{backLabel}</Button>} />
-    <Card title={`Paciente: ${paciente?.nomeCompleto || '—'}`} className="clinical-patient"
-      description={record ? `Atendimento ${atendimentoId}` : undefined}
-      action={<span className="clinical-badge">{readOnly ? 'Somente leitura' : record?.situacao || 'Aguardando dados'}</span>}>
+    <Card title={`Paciente: ${patient.socialName || patient.fullName}`} className="clinical-patient"
+      action={<span className="clinical-badge">{attendanceStatuses[attendance.status]}</span>}>
       <ClinicalSummary fields={[
-        ['Nascimento / idade', paciente?.nascimentoIdade], ['Prontuário', paciente?.prontuario],
-        ['Data e horário do atendimento', displayCalendarInput(dataHoraAtendimento) || null], ['Médica responsável', profissionalResponsavel || 'Não informado'],
+        ...(patient.socialName ? [['Nome completo', patient.fullName]] : []),
+        ['Nascimento', displayBirthDate(patient.birthDate)], ['Prontuário', patient.recordNumber],
+        ['Chegada', displayAttendanceTime(attendance.arrivedAt)], ['Início da consulta', displayAttendanceTime(startedAt)],
+        ['Profissional responsável', professional.name],
       ]} />
     </Card>
-    <TriageSummary triagem={triagem} />
+    <TriageSummary triage={record.triage} />
     <SoapNavigation />
-    <Form className="clinical-form clinical-form--soap" onSubmit={Form === 'form' ? event => event.preventDefault() : undefined}>
-      <fieldset className="clinical-fields" disabled={!record || readOnly} aria-label="Dados do atendimento médico">
-        <SoapSection section={sections[0]}>
-          {field('motivoConsulta', 'Motivo da consulta', { multi: true, placeholder: 'Registrar o motivo apresentado pelo paciente' })}
-          {field('historiaDoencaAtual', 'História da doença atual', { multi: true, placeholder: 'Descrever início, evolução, características e fatores associados' })}
-          {field('sintomasRelatados', 'Sintomas relatados', { multi: true, placeholder: 'Registrar os sintomas descritos pelo paciente' })}
+    <form className="clinical-form clinical-form--soap" onSubmit={save}>
+      <div className="clinical-finalization">
+        <div aria-live="polite">
+          <p>{dirty ? 'Alterações não salvas.' : feedback?.success || 'Dados salvos em ' + displayAttendanceTime(updatedAt) + '.'}</p>
+          {!result && <p>Consultando a versão salva…</p>}
+          {result?.error && <MedicalReadStatus result={result} retry={retry} />}
+        </div>
+        <Button type="submit" disabled={!dirty || locked || syncRequired || !latest}>
+          {pending ? 'Salvando…' : 'Salvar rascunho'}
+        </Button>
+      </div>
+      {feedback?.error && <p role="alert">{feedback.error}</p>}
+      {syncRequired && <Card title="A ficha mudou em outra sessão">
+        <p role="status">Seu rascunho continua nesta tela. Confira a versão salva antes de prosseguir.</p>
+        {overlaps.length > 0 && <details open>
+          <summary>Valores salvos em campos também editados aqui</summary>
+          <ClinicalSummary fields={overlaps.map(name => [labels[name], compared[name] || 'Não registrado'])} />
+        </details>}
+        {newer && <div className="clinical-row-actions">
+          <Button variant="outline" disabled={locked} onClick={() => load(latest)}>Descartar rascunho e carregar dados salvos</Button>
+          <Button variant="outline" disabled={locked} onClick={() => load(latest, true)}>Manter minhas edições para revisar e salvar</Button>
+        </div>}
+      </Card>}
+      <fieldset className="clinical-fields" disabled={locked} aria-label="Dados do atendimento médico">
+        <SoapSection index={0}>
+          {field('reason')}
+          {field('presentIllness')}
+          {field('reportedSymptoms')}
           <FormGrid columns={2}>
-            {field('antecedentesPessoais', 'Antecedentes pessoais relevantes', { multi: true })}
-            {field('antecedentesFamiliares', 'Antecedentes familiares relevantes', { multi: true })}
-            {field('medicamentosEmUso', 'Medicamentos em uso', { multi: true, placeholder: 'Descrever os medicamentos em uso, se houver' })}
-            {field('alergiasReacoesAdversas', 'Alergias e reações adversas', { multi: true, placeholder: 'Registrar substância e reação relatada' })}
+            {field('personalHistory')}{field('familyHistory')}{field('currentMedications')}{field('allergies')}
           </FormGrid>
         </SoapSection>
-        <SoapSection section={sections[1]}>
-          <NursingMeasurements triagem={triagem} />
-          <div className="clinical-inline-heading">
-            <h3>{readOnly ? 'Aferições do atendimento' : 'Nova aferição'}</h3>
-            {field('dataHoraAfericao', 'Data e hora', { type: 'datetime-local' })}
-          </div>
-          <div className="clinical-vitals">
-            {vitals.map(([name, label]) => field(name, label, { inputMode: 'decimal', placeholder: 'Informar' }))}
-          </div>
-          <div className="clinical-inline-heading">
-            <p className="clinical-muted">Origem: consulta médica • Profissional: {profissionalResponsavel || '—'}</p>
-            {!readOnly && <Button variant="outline" disabled>Registrar medição</Button>}
-          </div>
-          {field('exameFisico', 'Exame físico', { multi: true, placeholder: 'Descrever o exame físico realizado' })}
-          <FormGrid columns={2}>
-            {field('achadosClinicos', 'Achados clínicos observados', { multi: true })}
-            {field('resultadosExames', 'Exames complementares e resultados', { multi: true })}
-          </FormGrid>
+        <SoapSection index={1}>
+          {field('physicalExam')}
+          <FormGrid columns={2}>{field('clinicalFindings')}{field('examResults')}</FormGrid>
         </SoapSection>
-        <SoapSection section={sections[2]}>
-          {field('problemasIdentificados', 'Problemas e condições identificados', { multi: true })}
-          <FormGrid columns={2}>
-            {field('hipotesesDiagnosticas', 'Hipóteses diagnósticas', { multi: true })}
-            {field('diagnosticoEstabelecido', 'Diagnóstico estabelecido, quando houver', { multi: true })}
-          </FormGrid>
-          <DiagnosticClassification codigos={consulta?.codigosDiagnosticos} readOnly={readOnly} />
+        <SoapSection index={2}>
+          {field('identifiedProblems')}
+          <FormGrid columns={2}>{field('diagnosticHypotheses')}{field('diagnosis')}</FormGrid>
+          {field('icd10Code', { type: 'text', maxLength: 5, hint: 'Opcional. Validação de formato.' })}
         </SoapSection>
-        <SoapSection section={sections[3]}><MedicalPlan field={field} consulta={consulta} readOnly={readOnly} /></SoapSection>
-        <SoapSection section={sections[4]} description={`Prontuário: ${paciente?.prontuario || '—'} • Histórico médico do paciente`}
-          action={<span className="clinical-badge">{readOnly ? consulta?.situacao || '—' : consulta?.situacao || 'Pendente de validação'}</span>}>
+        <SoapSection index={3}>
+          {field('management')}{field('requestedExams')}{field('instructions')}
+          <section className="clinical-request">
+            <h3>Retorno e acompanhamento</h3>
+            <FormGrid>
+              {field('followUpInterval', { type: 'text', maxLength: 160 })}
+              {field('followUpDate', { type: 'date' })}
+              {field('followUpService', { type: 'text', maxLength: 160 })}
+            </FormGrid>
+            {field('followUpNotes')}
+          </section>
+        </SoapSection>
+        <SoapSection index={4}>
           <ClinicalSummary fields={[
-            ['Médica responsável', profissionalResponsavel || 'Não informado'], ['Registro profissional', consulta?.registroProfissional],
-            ['Data e hora do registro', displayCalendarInput(consulta?.dataHoraRegistro) || null],
+            ['Profissional responsável', professional.name], ['Registro profissional', registration],
+            ['Início da consulta', displayAttendanceTime(startedAt)], ['Último salvamento', displayAttendanceTime(updatedAt)],
           ]} />
-          <div className="clinical-inline-heading">
-            <ClinicalField name="situacaoAssinatura" label="Assinatura / validação profissional"
-              value={readOnly ? consulta?.situacaoAssinatura : undefined} placeholder="Validar com credencial profissional" disabled readOnly={readOnly} />
-            {!readOnly && <Button variant="outline" disabled>Validar assinatura</Button>}
-          </div>
           <div className="clinical-finalization">
-            <p className="clinical-muted">{readOnly ? 'Consulta do registro • somente leitura' : consulta?.situacao || 'Rascunho • ainda não finalizado'}</p>
-            {!readOnly && <div className="clinical-row-actions">
-              <Button variant="outline" disabled>Salvar rascunho</Button>
+            <p className="clinical-muted">Finalização disponível na Entrega 6.2.</p>
+            <div className="clinical-row-actions">
+              <Button type="submit" variant="outline" disabled={!dirty || locked || syncRequired || !latest}>Salvar rascunho</Button>
               <Button disabled>Finalizar atendimento</Button>
-            </div>}
+            </div>
           </div>
         </SoapSection>
       </fieldset>
-    </Form>
+    </form>
   </>;
 }

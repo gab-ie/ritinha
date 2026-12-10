@@ -18,9 +18,11 @@ const { createAuthRouter } = require('../../src/http/auth');
 const { createAttendancesRouter } = require('../../src/http/attendances');
 const { createPatientsRouter } = require('../../src/http/patients');
 const { createTriagesRouter } = require('../../src/http/triages');
+const { createConsultationsRouter } = require('../../src/http/consultations');
 const { defineAttendance } = require('../../src/models/attendance');
 const { definePatient } = require('../../src/models/patient');
 const { defineTriage } = require('../../src/models/triage');
+const { defineConsultation } = require('../../src/models/consultation');
 const { defineUser } = require('../../src/models/user');
 const { hashPassword } = require('../../src/services/passwords');
 const { createSessions } = require('../../src/services/sessions');
@@ -352,6 +354,116 @@ async function verifyNursingHistory({ send, evaluate, target, paths }, origin, {
     assert.equal(count('/api/auth/session/activity'), 0);
 }
 
+async function verifyMedical({ send, evaluate, target, paths }, origin, { desk, nurse, doctor, anotherSession, login }) {
+    const name = 'Pessoa sintética fluxo médico';
+    const created = await fetch(origin + '/api/patients', { method: 'POST', headers: desk, body: JSON.stringify({
+        fullName: name, birthDate: '2000-02-29', documentAbsenceReason: 'nao_possui'
+    }) });
+    assert.equal(created.status, 201);
+    const patient = await created.json();
+    async function enter(headers, path) {
+        await send('Network.setCookie', { name: 'rita_session', value: headers.Cookie.split('=')[1],
+            url: origin, httpOnly: true, sameSite: 'Strict' });
+        await send('Page.navigate', { url: origin + path });
+    }
+    const text = value => until(() => evaluate(needle => document.body?.innerText.includes(needle), value), value);
+    const click = (label, row = null) => until(() => evaluate((needle, patientName) => {
+        const scope = patientName ? [...document.querySelectorAll('tbody tr')].find(item => item.innerText.includes(patientName)) : document;
+        const action = scope && [...scope.querySelectorAll('button,a')].find(item => item.textContent.trim() === needle && !item.matches(':disabled'));
+        if (!action) return false;
+        action.click();
+        return true;
+    }, label, row), label);
+    const value = name => evaluate(field => document.querySelector('[name="' + field + '"]')?.value, name);
+    const fill = (name, next) => evaluate((field, input) => {
+        const element = document.querySelector('[name="' + field + '"]');
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value').set.call(element, input);
+        element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+    }, name, next);
+
+    await enter(desk, '/recepcao/pacientes/' + patient.id);
+    await click('Registrar chegada');
+    await evaluate(() => document.querySelector('[name=identidadeConferida]').click());
+    await click('Confirmar chegada');
+    await text('Aguardando triagem');
+    const attendancePath = await evaluate(() => location.pathname);
+    assert.match(attendancePath, /^\/recepcao\/atendimentos\//);
+
+    await enter(nurse, '/enfermagem/fila');
+    await click('Iniciar triagem', name);
+    await until(() => evaluate(() => !!document.querySelector('input[name=chiefComplaint]:enabled')), 'abrir triagem do fluxo médico');
+    const triagePath = await evaluate(() => location.pathname);
+    await fill('chiefComplaint', 'Queixa sintética para a consulta');
+    await fill('heightM', '1,73');
+    await fill('riskClassification', 'verde');
+    await fill('destination', 'sala_espera');
+    await click('Salvar rascunho');
+    await text('Rascunho salvo.');
+    await click('Finalizar triagem');
+    await click('Confirmar finalização');
+    await text('Triagem finalizada e atendimento encaminhado para consulta.');
+
+    await enter(doctor, '/medico/fila');
+    await text('Risco declarado pela Enfermagem');
+    const rowText = () => evaluate(name => [...document.querySelectorAll('tbody tr')]
+        .find(row => row.innerText.includes(name))?.innerText, name);
+    assert.match(await rowText(), /Verde — Pouco urgente/);
+    assert.doesNotMatch(await rowText(), /Queixa sintética/);
+    await click('Iniciar consulta', name);
+    await until(() => evaluate(() => !!document.querySelector('textarea[name=reason]:enabled')), 'abrir a ficha médica');
+    await text('Queixa sintética para a consulta');
+    await text('1,73 m');
+    assert.equal(await value('heightM'), undefined);
+    assert.equal(await value('reason'), '');
+    const medicalPath = await evaluate(() => location.pathname);
+    const apiPath = '/api/consultations/' + medicalPath.split('/').at(-1);
+
+    await fill('reason', 'Anamnese médica sintética');
+    await fill('followUpDate', '29022028');
+    await text('Alterações não salvas.');
+    await click('Salvar rascunho');
+    await text('Rascunho salvo.');
+    await send('Page.reload');
+    await until(async () => await value('followUpDate') === '29/02/2028', 'retomar a data persistida');
+    assert.equal(await value('reason'), 'Anamnese médica sintética');
+    await fill('reason', 'Edição local sintética');
+
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    await send('Target.activateTarget', { targetId });
+    await until(() => evaluate(() => document.hidden), 'ocultar a ficha médica');
+    await until(() => evaluate(() => !!document.querySelector('[hidden][inert] [name=reason]')), 'proteger o rascunho durante revalidação');
+    const changed = await fetch(origin + apiPath, { method: 'PATCH', headers: anotherSession, body: JSON.stringify({
+        version: 1, reason: 'Valor salvo em outra sessão', instructions: 'Orientação persistida em outra sessão'
+    }) });
+    assert.equal(changed.status, 200);
+    const checksBefore = paths.filter(path => path === '/api/auth/session').length;
+    await send('Target.activateTarget', { targetId: target.id });
+    await send('Target.closeTarget', { targetId });
+    await text('A ficha mudou em outra sessão');
+    await text('Valor salvo em outra sessão');
+    assert.equal(await value('reason'), 'Edição local sintética');
+    assert.ok(paths.filter(path => path === '/api/auth/session').length > checksBefore);
+    assert.deepEqual(await evaluate(async () => [localStorage.length, sessionStorage.length, (await indexedDB.databases()).length]), [0, 0, 0]);
+    await click('Manter minhas edições para revisar e salvar');
+    assert.equal(await value('instructions'), 'Orientação persistida em outra sessão');
+    await click('Salvar rascunho');
+    await text('Rascunho salvo.');
+
+    await enter(await login('medico'), '/medico/fila');
+    await click('Continuar consulta', name);
+    await until(async () => await value('reason') === 'Edição local sintética', 'retomar após novo login');
+    await enter(desk, attendancePath);
+    await text('Em consulta');
+    assert.equal(await evaluate(() => document.body.innerText.includes('Edição local sintética')), false);
+    await enter(nurse, '/enfermagem/registros');
+    await text(name);
+    const triageId = triagePath.split('/').at(-1);
+    await send('Page.navigate', { url: origin + '/enfermagem/registros/' + triageId });
+    await text('Queixa sintética para a consulta');
+    await text('Concluída');
+    assert.ok(!paths.includes('/api/auth/session/activity'));
+}
+
 test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba', async t => {
     const executable = process.env.RITA_CHROME_PATH;
     assert.ok(executable, 'Informe RITA_CHROME_PATH para executar este teste de navegador.');
@@ -373,9 +485,10 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                 const Patient = definePatient(sequelize).schema(schema);
                 const Attendance = defineAttendance(sequelize, Patient);
                 const Triage = defineTriage(sequelize, Attendance, User);
+                const Consultation = defineConsultation(sequelize, Attendance, User);
                 const password = 'Conta sintética ' + randomUUID();
                 const passwordHash = await hashPassword(password);
-                for (const role of ['recepcao', 'enfermagem', 'admin']) {
+                for (const role of ['recepcao', 'enfermagem', 'admin', 'medico']) {
                     await User.create({ username: role, email: role + '@example.invalid', full_name: 'Pessoa ' + role,
                         role, is_active: true, password_hash: passwordHash });
                 }
@@ -423,9 +536,9 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                     const origin = 'http://127.0.0.1:' + server.address().port;
                     const config = readAuthConfig({ AUTH_ORIGIN: origin }, server.address().port);
                     const sessions = createSessions(sequelize, config, { schema });
-                    const auth = { config, getAuthContext: async () => ({ User, Patient, Attendance, Triage, sessions }) };
+                    const auth = { config, getAuthContext: async () => ({ User, Patient, Attendance, Triage, Consultation, sessions }) };
                     app = createApp(createAuthRouter(auth), null, createPatientsRouter(auth),
-                        createAttendancesRouter(auth), createTriagesRouter(auth));
+                        createAttendancesRouter(auth), createTriagesRouter(auth), createConsultationsRouter(auth));
                     async function login(username) {
                         const headers = { Origin: origin, 'Content-Type': 'application/json' };
                         const res = await fetch(origin + '/api/auth/login', { method: 'POST', headers,
@@ -448,6 +561,14 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                         const activeDesk = await login('recepcao');
                         const parallelNurse = await login('enfermagem');
                         await withChrome(executable, browser => verifyNursingHistory(browser, origin, { desk: activeDesk, nurse, parallelNurse }));
+                    });
+                    await t.test('Recepção, Enfermagem e Medicina integram fila, ficha, revalidação e retomada', async () => {
+                        const activeDesk = await login('recepcao');
+                        const activeNurse = await login('enfermagem');
+                        const doctor = await login('medico');
+                        const anotherSession = await login('medico');
+                        await withChrome(executable, browser => verifyMedical(browser, origin,
+                            { desk: activeDesk, nurse: activeNurse, doctor, anotherSession, login }));
                     });
                     await t.test('filtros de datas usam formato brasileiro, validam e limpam no Chrome', async () => {
                         const admin = await login('admin');

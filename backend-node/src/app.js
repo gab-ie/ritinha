@@ -3,7 +3,7 @@ const helmet = require('helmet');
 const { notFound, errorHandler } = require('./middlewares/errors');
 const { handleAuthStorageError } = require('./middlewares/auth');
 
-function createApp(authRouter, usersRouter, patientsRouter, attendancesRouter, triagesRouter) {
+function createApp(authRouter, usersRouter, patientsRouter, attendancesRouter, triagesRouter, consultationsRouter) {
     const app = express();
     app.disable('x-powered-by');
 
@@ -21,6 +21,7 @@ function createApp(authRouter, usersRouter, patientsRouter, attendancesRouter, t
     if (patientsRouter) app.use('/api/patients', patientsRouter);
     if (attendancesRouter) app.use('/api/attendances', attendancesRouter);
     if (triagesRouter) app.use('/api/triages', triagesRouter);
+    if (consultationsRouter) app.use('/api/consultations', consultationsRouter);
     app.use(express.json({ limit: '100kb' }));
 
     app.get('/api/health', (req, res) => {

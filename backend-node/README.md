@@ -400,6 +400,82 @@ As duas consultas revalidam a sessão e as permissões na transação. As proje�
 
 Categoria e destino são escolhas independentes. O bloqueio operacional recusa a conclusão se a categoria for Vermelho ou se o destino informado for Emergência, com `422 TRIAGE_DESTINATION_UNSUPPORTED`. A ficha em andamento conserva os dois valores declarados. Os nomes das categorias seguem a tabela 1 da nota técnica. Para um futuro fluxo de emergência, a instituição deve definir o destino próprio, as permissões e as equipes que recebem o encaminhamento. [Nota Técnica GBCR nº 02/2026, tabela 1](https://www.gbcr.org.br/wp-content/uploads/2026/12/GBCR_NotaTecnica_TemposAssistenciais-02-2026.pdf#page=2)
 
+
+## Entrega 6.1 — Área médica
+
+O Rita é um demonstrador acadêmico destinado a dados sintéticos, sem certificação para uso assistencial. A Entrega 6.1 integra a fila médica, o início da consulta, a leitura autorizada da triagem e a persistência do rascunho SOAP no atendimento original.
+
+### Fundamentação consultada em 10/12/2026
+
+- O PEC e-SUS APS estrutura as notas de evolução em Subjetivo, Objetivo, Avaliação e Plano. O manual oficial consultado indicava a versão 5.6.5. O Rita usa essa organização para o registro feito pelo profissional. [Manual do PEC 5.6.5](https://sisaps.saude.gov.br/sistemas/esusaps/docs/manual/PEC/) · [Atendimentos](https://sisaps.saude.gov.br/sistemas/esusaps/docs/manual/PEC/PEC_05_atendimentos/) · [Base conceitual, seção 5.1.3](https://sisaps.saude.gov.br/sistemas/esusaps/docs/manual/PEC/PEC_00_base_conceitual/)
+- O art. 85 do Código de Ética Médica orienta a restrição de acesso ao prontuário. O art. 87 fundamenta legibilidade, cronologia e identificação profissional. O texto oficial da Resolução CFM nº 2.217/2018 identifica as alterações pelas Resoluções nº 2.222/2018 e nº 2.226/2019. A ficha em andamento exibe a autoria, o registro profissional cadastrado quando disponível e os horários gravados pelo servidor. [Resolução CFM nº 2.217/2018](https://sistemas.cfm.org.br/normas/arquivos/resolucoes/BR/2018/2217_2018.pdf) · [Código de Ética Médica, capítulo X](https://transparencia.cfm.org.br/codigo-de-etica-medica/)
+- A Resolução CFM nº 2.381/2024 fundamenta a futura análise de documentos. A Resolução nº 2.418/2024 alterou seu art. 3º. A pauta do CFM de novembro de 2026 registrou proposta de revogação da alteração. Até a data da consulta, foi localizado o registro da proposta e a alteração publicada em 2024. A Entrega 6.2 deve conferir novamente a redação publicada antes de projetar documentos. [Resolução CFM nº 2.381/2024](https://sistemas.cfm.org.br/normas/arquivos/resolucoes/BR/2024/2381_2024.pdf) · [Resolução CFM nº 2.418/2024](https://sistemas.cfm.org.br/normas/arquivos/resolucoes/BR/2024/2418_2024.pdf) · [Pauta de novembro de 2026](https://portal.cfm.org.br/sessoes-plenarias/11a-sessao-plenaria-ordinaria-do-cfm-gestao-2024-2029-24-25-26-e-27-de-novembro-de-2026/)
+- A referência do campo opcional é a CID-10 de 2019. A Nota Técnica nº 91/2024 descreve o uso transitório dessa versão e o Ministério da Saúde informa início previsto da utilização da CID-11 no Brasil em 1º de janeiro de 2027. A API verifica exclusivamente a sintaxe da categoria e da subcategoria simples. [Nota Técnica nº 91/2024](https://www.gov.br/saude/pt-br/centrais-de-conteudo/publicacoes/notas-tecnicas/2024/nota-tecnica-no-91-2024-cgiae-daent-svsa-ms.pdf/@@download/file) · [Cronograma do Ministério da Saúde](https://www.gov.br/saude/pt-br/assuntos/noticias/2025/janeiro/11a-revisao-da-classificacao-internacional-de-doencas-sera-implementada-no-brasil-ate-2027) · [Navegador oficial da OMS](https://icd.who.int/browse10/2019/en)
+
+### Decisões de escopo e análise das telas
+
+A Visão Geral, a Fila de Atendimento e o Histórico eram alimentados por propriedades sem dados nos caminhos reais. A ficha apresentava as seções SOAP, campos sem persistência e controles de protótipo para novas medições, catálogo, documentos e finalização. A entrega integra os indicadores coletivos Aguardando consulta e Em consulta, pesquisa, filtro por situação, paginação, ações e editor. A identidade visual, os formatos brasileiros e os avisos da sessão vêm dos componentes existentes. O histórico apresenta a disponibilidade prevista na Entrega 6.2.
+
+Uma consulta por atendimento, a ordem de chegada com desempate por UUID, o atendimento comum proveniente da triagem e o escopo de rascunho são escolhas acadêmicas do Rita. A fila comunica a classificação declarada pela Enfermagem com os códigos, rótulos e cores já usados no sistema. A ordenação é operacional. O registro de alergias da triagem conserva ausência relatada, presença relatada, informação desconhecida e ausência de registro. Os campos narrativos da consulta ficam a cargo do médico, que pode registrar explicitamente o que foi negado ou é desconhecido.
+
+### Modelo e campos
+
+A [nona migration](migrations/20261210010000-create-consultations.js#L35) cria `consultations` e `consultation_events`. A consulta tem UUID gerado no banco, FK obrigatória e única para `attendances`, FK obrigatória para `users`, `started_at`, `created_at` e `updated_at` em `TIMESTAMPTZ` e `version` inteira com valor inicial zero. O banco protege as referências com `ON DELETE RESTRICT`. A situação pertence ao atendimento. Os vínculos fornecem a identificação do paciente e do profissional e a triagem concluída fornece os dados de Enfermagem. O [modelo Sequelize](src/models/consultation.js#L5) usa os nomes públicos abaixo e mapeia as colunas em snake_case.
+
+| Grupo | Campos e limites |
+| --- | --- |
+| S | `reason`, `reportedSymptoms`, `personalHistory`, `familyHistory`, `currentMedications`, `allergies` até 2.000 caracteres. `presentIllness` até 4.000. |
+| O | `physicalExam` até 4.000. `clinicalFindings` e `examResults` até 2.000. |
+| A | `identifiedProblems`, `diagnosticHypotheses` e `diagnosis` até 2.000. `icd10Code` aceita uma letra ASCII e dois dígitos, com um dígito opcional após ponto, e é gravado em maiúsculas. |
+| P | `management` até 4.000. `requestedExams`, `instructions` e `followUpNotes` até 2.000. `followUpInterval` e `followUpService` até 160. `followUpDate` é data civil `AAAA-MM-DD` real no intervalo de 0001 a 9999. |
+
+Os campos clínicos são opcionais e inicialmente nulos. A API recebe strings para textos, código e data. O texto tem limites em pontos de código, usa NFC, remove espaços externos, preserva quebras de linha internas normalizadas e rejeita vazio e caracteres de controle no texto normalizado. `null` limpa o campo e a omissão conserva o dado persistido. O código do CID-10 é manual, com validação de formato, sem autocompletar ou conferir existência oficial. A lista de exames é narrativa no plano SOAP. As medições exibidas pertencem à triagem, em leitura e com unidades brasileiras. O exame físico permite registrar separadamente achados produzidos pelo profissional durante a consulta. [Contrato de validação](src/services/consultation-fields.js#L3)
+
+### API, autorização e projeções
+
+Todos os endpoints exigem sessão ativa e `pacientes.identificacao.consultar`. As escritas exigem origem configurada, CSRF e JSON. As respostas autenticadas usam `Cache-Control: no-store`.
+
+| Operação | Contrato | Permissões adicionais |
+| --- | --- | --- |
+| `GET /api/consultations/queue` | `q` pesquisa parte do nome completo ou social e prontuário exato. `status` admite `aguardando_consulta` e `em_consulta`. `page` entre 1 e 10.000. `limit` padrão 20 e máximo 50. Retorna `page`, `limit`, `total`, `awaiting`, `inConsultation` e `items`. | `atendimentos.medico.fila.consultar` e `triagens.resumo.consultar`. |
+| `POST /api/consultations` | Recebe apenas `attendanceId`. Retorna `201` na criação ou `200` em repetição idempotente pelo responsável, com `id`, `attendanceId` e cabeçalho `Location`. | `atendimentos.medico.registro.criar` e `atendimentos.medico.registro.consultar`. |
+| `GET /api/consultations/:id` | Retorna ficha em andamento do médico autenticado, por UUID da consulta. A resposta contém `id`, `startedAt`, `updatedAt`, `version`, `attendance`, `professional`, `clinical` e `triage`. | `atendimentos.medico.registro.consultar` e `triagens.resumo.consultar`. |
+| `PATCH /api/consultations/:id` | Recebe `version` obrigatória e os campos opcionais alterados. Retorna a mesma projeção da leitura. | As permissões de leitura da ficha e `atendimentos.medico.registro.atualizar`. |
+
+A fila inclui atendimentos ativos de dias anteriores. Os contadores representam o conjunto da fila e o total representa o filtro atual. Os itens incluem UUID do atendimento, nome de exibição, prontuário, chegada, conclusão da triagem, código de risco declarado, situação e nome do responsável quando atribuída. O UUID da consulta aparece apenas para o responsável. A leitura clínica incorpora a triagem ao detalhe da consulta para vincular a autorização ao atendimento em uma única resposta. A projeção contém queixa, relato, início e duração dos sintomas, alergias, antecedentes, medições, observações, classificação, protocolo declarado, autoria e horários. Os endpoints de Enfermagem continuam sujeitos às suas permissões e à sua autoria.
+
+Recepção, Enfermagem e Administração recebem `403` nos endpoints médicos. Para um médico, registro inexistente ou atribuído a outro profissional retorna `404 CONSULTATION_NOT_FOUND`. A tentativa de assumir uma consulta de outro médico recebe `409 CONSULTATION_ALREADY_ASSIGNED`. Estado incompatível, triagem sem conclusão ou fora do fluxo comum geram `409 ATTENDANCE_INVALID_TRANSITION`. Campos alheios ao contrato são rejeitados com `400`, e valores clínicos inválidos com `422`. [Rotas](src/http/consultations.js#L9) · [Fila](src/services/consultations.js#L53) · [Projeção da ficha](src/services/consultations.js#L98)
+
+### Concorrência, auditoria e integração
+
+As operações revalidam a conta e a sessão dentro da transação. A ordem de bloqueio das escritas é conta, sessão, atendimento e, no PATCH, registro de consulta. O status de destino fica condicionado à existência da consulta e à triagem concluída para espera. Uma constraint diferida confere o vínculo no commit. Início, mudança para `em_consulta` e auditoria são atômicos. O PATCH verifica a versão depois dos bloqueios e devolve `409 CONSULTATION_VERSION_CONFLICT` quando ela diverge. Somente mudanças efetivas incrementam a versão, atualizam o horário e geram auditoria.
+
+A auditoria armazena consulta, atendimento, autor, operação, horário, nomes dos campos modificados e transição quando aplicável. O papel da aplicação tem inserção nas colunas de auditoria e leitura, inserção e atualização restritas por coluna na ficha. Ele recebe apenas a atualização dos campos clínicos e a inserção do vínculo e autor. O migrador pode reverter o esquema vazio e a reversão recusa consulta, evento ou atendimento em consulta. [Triggers, privilégios e reversão](migrations/20261210010000-create-consultations.js#L57) · [Início e edição](src/services/consultations.js#L155)
+
+A conclusão de triagem continua usando o atendimento da chegada. O início médico atualiza o estado administrativo lido pela Recepção e preserva a contagem `Em andamento`. O histórico da Enfermagem usa a conclusão da triagem mesmo após o avanço administrativo. Na ficha médica, a confirmação de sessão ao voltar à aba precede a nova leitura. O rascunho permanece em memória e uma versão posterior é indicada se houver edições locais. O editor mostra valores persistidos sobrepostos e permite descartar o rascunho ou manter as edições para revisão e salvamento explícito. [Indicador da Recepção](src/services/reception-overview.js#L17) · [Histórico da Enfermagem](src/services/triage-reads.js#L18) · [Editor médico](../frontend/src/pages/MedicalRecord.jsx#L114)
+
+### Arquivos e validação
+
+- Banco e API. A migration, o [modelo](src/models/consultation.js), os [campos](src/services/consultation-fields.js), o [serviço](src/services/consultations.js) e o [router](src/http/consultations.js) são novos. [app.js](src/app.js) e [server.js](src/server.js) ligam a área médica à aplicação existente.
+- Frontend. [Medical.jsx](../frontend/src/pages/Medical.jsx) e [MedicalRecord.jsx](../frontend/src/pages/MedicalRecord.jsx) integram as telas. Os novos [contratos de fila](../frontend/src/config/consultations.js) e [de rascunho](../frontend/src/pages/medical-record.js) definem parâmetros e payload. Foram atualizados [rotas](../frontend/src/config/navigation.js), [estilos](../frontend/src/styles/clinical.css), [cliente HTTP](../frontend/src/auth/api.js), [provedor](../frontend/src/auth/AuthProvider.jsx) e [controlador de sessão](../frontend/src/auth/session-controller.js).
+- Testes. [Integração médica](tests/integration/consultations.integration.js) cobre migration, dados legados, privilégios, RBAC, fila, disputa pelo atendimento, idempotência, versão, autoria, retomada, revogação, rollback e integração com Recepção e Enfermagem. [package.json](package.json) inclui a suíte no comando de integração. [Teste de frontend](../frontend/tests/medical-record.test.js) cobre paginação e payload. [Teste Chrome](tests/integration/attendance-resume.browser.js#L356) exercita as três interfaces, valores persistidos, conflito após revalidação, retomada e ausência de armazenamento clínico na web.
+
+Resultado em 10/12/2026. Passaram 42 testes unitários de backend, 123 integrações e testes de migration, 42 testes de frontend e cinco cenários no Chrome, totalizando 212. O novo cenário de navegador registrou a chegada pela Recepção, concluiu a triagem pela Enfermagem e iniciou, salvou, revalidou e retomou a ficha pela área médica com a API real. Também passaram o lint do frontend, o build de produção, a sintaxe JavaScript e a verificação de diff. O Node executou as suítes com `--test-isolation=none` devido à restrição do ambiente para iniciar processos filhos do test runner. O Chrome headless usou um perfil descartável.
+
+#### Roteiro manual em Chrome e em ambiente de teste
+
+1. Prepare a API e o frontend com contas sintéticas dos três perfis e um esquema de `rita_test` com as nove migrations. Use um cadastro sintético e registre sua chegada na Recepção.
+2. Entre como profissional de Enfermagem, inicie a triagem pela fila, preencha queixa, categoria do fluxo comum, destino Sala de espera e uma medição decimal. Salve e confirme a conclusão da triagem.
+3. Entre como médico, pesquise pelo nome ou prontuário, confirme a chegada e o horário da conclusão. Inicie a consulta, confirme que a autoria e a medição de Enfermagem aparecem em leitura e que a anamnese do médico começa vazia.
+4. Preencha campos SOAP e uma data de retorno no padrão brasileiro. Salve, recarregue, entre novamente com a mesma conta e abra Continuar consulta. Confirme a recuperação dos valores. Edite em uma aba, salve outro valor em uma segunda sessão do mesmo médico e volte à primeira aba para verificar o conflito, o valor persistido e a preservação do rascunho.
+5. Confira na Recepção a situação Em consulta e a contagem Em andamento. No histórico da Enfermagem, consulte a triagem concluída e confira que seus campos clínicos preservam os valores e a autoria.
+
+### Limites e preparação da Entrega 6.2
+
+Histórico médico definitivo, finalização, documentos demonstrativos e pedidos formalizados de exames pertencem à Entrega 6.2. Transferência, aditamento, emergência, prescrição, recomendações automatizadas e assinatura profissional certificada ficam fora da Entrega 6.1. Se houver necessidade de aferição médica estruturada, a proposta é uma coleta vinculada à consulta, com autoria, horário e unidade próprios. A integração com catálogo de CID exige proposta prévia, com fonte oficial, edição explicitamente armazenada e estratégia de atualização e compatibilidade entre CID-10 e CID-11.
+
+A base de trabalho é `feature/backend-node`, no commit `e451965be266cb1570ff0e097f37ea6498d97837`. As alterações da entrega ficam na árvore de trabalho, com índice vazio. Toda aplicação de migrations nesta entrega ocorreu em esquemas descartáveis de `rita_test`. A consulta de status do esquema público de teste listou as nove migrations como pendentes.
+
 ## Dependências
 
 A adoção do Umzug retirou a cadeia do Sequelize CLI que incluía `js-beautify`, `glob` e `minimatch`. [Umzug 3.8.3](https://github.com/sequelize/umzug/releases/tag/v3.8.3)

@@ -1,172 +1,136 @@
-import { useState } from 'react';
-import { useSearchParams } from 'react-router';
-import { Button, Card, Field, FormGrid, Glyph, Shortcut } from '../components/UI';
-import { ClinicalFilters, ClinicalHeading, ClinicalRecordLink, ClinicalSection, ClinicalStats, ClinicalSummary, ClinicalTable } from '../components/ClinicalUI';
-import { medicalPaths, triageDestinations } from '../config/navigation';
-import { displayCalendarInput } from '../config/dates';
+import { useEffect, useRef, useState } from 'react';
+import { generatePath, useNavigate, useSearchParams } from 'react-router';
+import { useAuth } from '../auth/context';
+import { AttendancePagination } from '../components/ReceptionAttendanceList';
+import { Button, Card, Field, FormGrid, Shortcut } from '../components/UI';
+import { ClinicalFilters, ClinicalHeading, ClinicalSection, ClinicalStats, ClinicalTable } from '../components/ClinicalUI';
+import { medicalPaths } from '../config/navigation';
+import { attendanceStatuses, displayAttendanceTime } from '../config/attendances';
+import { consultationError, consultationQueuePath } from '../config/consultations';
+import { riskCategory } from './triage-record';
+import { useApiRead } from './useAttendanceRead';
+import '../styles/clinical.css';
 
-const overviewStats = [
-  ['aguardando', 'Pacientes aguardando consulta', 'users', 'green', 'Fila médica'],
-  ['emConsulta', 'Atendimentos em andamento', 'activity', 'lilac', 'Consultas em curso'],
-  ['concluidos', 'Consultas concluídas hoje', 'file-text', 'green', 'Consultas finalizadas'],
-  ['emergencia', 'Pacientes direcionados à emergência', 'triangle-alert', 'emergency', 'Fluxo separado da fila médica'],
-];
 const queueStats = [
-  ['aguardando', 'Aguardando atendimento', 'users'],
-  ['emConsulta', 'Em consulta', 'activity', 'lilac'],
-  ['concluidos', 'Atendimentos concluídos', 'file-text', 'green', 'Hoje'],
+  ['awaiting', 'Aguardando consulta', 'users', 'green'],
+  ['inConsultation', 'Em consulta', 'activity', 'lilac'],
 ];
-const movementStats = [
-  ['aguardando', 'Aguardando'], ['emConsulta', 'Em atendimento'], ['concluidos', 'Consulta finalizada'],
-];
-const statuses = [
-  { value: 'aguardando', label: 'Aguardando atendimento' },
-  { value: 'em_consulta', label: 'Em consulta' },
-  { value: 'concluido', label: 'Atendimento concluído' },
-];
+const statuses = ['aguardando_consulta', 'em_consulta'].map(value => ({ value, label: attendanceStatuses[value] }));
 
-export function MedicalOverview({ indicadores, atendimentosRecentes = [], profissional }) {
+export function MedicalReadStatus({ result, retry }) {
+  if (!result) return <p role="status">Carregando…</p>;
   return <>
-    <ClinicalHeading title="Visão Geral" role="Médico(a)" professional={profissional} />
-    <ClinicalSection title="Bem-vindo(a)! Confira a movimentação dos atendimentos hoje."
-      description="Acompanhe suas consultas e acesse as principais atividades da unidade.">
-      <ClinicalStats items={overviewStats} values={indicadores} />
+    <p role="alert">{consultationError(result.error)}</p>
+    <Button variant="outline" data-session-control onClick={retry}>Tentar novamente</Button>
+  </>;
+}
+
+export function DeclaredRisk({ code }) {
+  const category = riskCategory(code);
+  return category ? <span className="triage-risk-label" data-risk-category={category.value}>{category.label}</span> : code;
+}
+
+export function MedicalOverview() {
+  const { state, requestConsultations } = useAuth();
+  const { result, retry } = useApiRead(requestConsultations, '/queue?limit=1', { refreshOnResume: true });
+  return <>
+    <ClinicalHeading title="Visão Geral" role="Médico(a)" professional={state.user.name} />
+    <ClinicalSection title="Movimentação dos atendimentos" description="Consultas na fila e em andamento, inclusive de dias anteriores."
+      action={<Button variant="outline" data-session-control disabled={!result} onClick={retry}>Atualizar</Button>}>
+      {result?.data ? <ClinicalStats items={queueStats} values={result.data} /> : <MedicalReadStatus result={result} retry={retry} />}
     </ClinicalSection>
-    <ClinicalSection title="Movimentação dos atendimentos" description="Resumo de hoje • consultas da fila médica">
-      <div className="clinical-movement">
-        <Card>
-          <div className="clinical-movement-track" aria-hidden="true" />
-          <ClinicalStats items={movementStats} values={indicadores} compact />
-          <p className="clinical-muted">Encaminhamentos à emergência têm contagem própria.</p>
-        </Card>
-        <Card className="clinical-risk" title={<><Glyph name="file-text" /> Classificação de risco</>}>
-          <p>Consulte a classificação registrada pela enfermagem na fila de atendimento, conforme o protocolo da unidade.</p>
-          <p>Acesso clínico conforme suas permissões.</p>
-        </Card>
-      </div>
-    </ClinicalSection>
-    <ClinicalSection title="Acesso rápido" description="Atalhos para suas principais atividades.">
+    <ClinicalSection title="Acesso rápido">
       <div className="shortcut-grid">
         <Shortcut title="Acessar fila de atendimento" icon="users" to={medicalPaths.queue} cta="Abrir fila" ctaVariant="primary" />
-        <Shortcut title="Consultar histórico de atendimentos" icon="file-text" to={medicalPaths.history} cta="Consultar" ctaVariant="outline" />
-        <Shortcut title="Visualizar pacientes aguardando consulta" icon="users" to={`${medicalPaths.queue}?situacao=aguardando`} cta="Ver aguardando" ctaVariant="primary" />
+        <Shortcut title="Visualizar pacientes aguardando consulta" icon="users" to={`${medicalPaths.queue}?situacao=aguardando_consulta`}
+          cta="Ver aguardando" ctaVariant="primary" />
       </div>
-    </ClinicalSection>
-    <ClinicalSection title="Últimos atendimentos" description="Identificação, horário e situação • sem diagnósticos ou detalhes clínicos.">
-      <Card className="clinical-list"><ClinicalTable label="Últimos atendimentos"
-        columns={['Paciente', 'Horário', 'Situação do atendimento']}
-        rows={atendimentosRecentes.map(item => ({ id: item.id, cells: [item.nomePaciente, item.horaAtendimento, item.situacao] }))}
-        emptyTitle="Nenhum atendimento registrado" description="Os atendimentos recentes serão exibidos aqui." /></Card>
     </ClinicalSection>
   </>;
 }
 
-export function TriageSummary({ triagem, selected = true, queue = false }) {
-  const destination = triageDestinations.find(option => option.value === triagem?.destino)?.label;
-  const measurements = [
-    ['PA', 'pressaoArterial', 'mmHg'], ['FC', 'frequenciaCardiaca', 'bpm'], ['FR', 'frequenciaRespiratoria', 'irpm'],
-    ['SpO₂', 'saturacaoO2', '%'], ['T', 'temperaturaC', '°C'],
-  ];
-  return <Card title={queue ? 'Registro da enfermagem' : 'Resumo da triagem'} className={queue ? '' : 'clinical-triage-summary'}
-    description={!selected ? 'Nenhum paciente selecionado' : !triagem ? 'Nenhuma triagem registrada' : triagem.profissional}
-    action={<span className="clinical-badge">Somente leitura</span>}>
-    <div className="clinical-triage-columns">
-      <ClinicalSummary fields={[
-        ['Queixa principal', triagem?.queixaPrincipal],
-        ...(queue ? [['Avaliação de enfermagem', triagem?.observacoesProfissional]] : []),
-      ]} />
-      <ClinicalSummary fields={[[queue ? 'Sinais vitais aferidos' : 'Sinais vitais registrados',
-        measurements.map(([label, key, unit]) => `${label} ${triagem?.[key] ?? '—'} ${unit}`).join(' • ')]]} />
-      <ClinicalSummary fields={[
-        ['Classificação de risco', triagem?.classificacaoRisco],
-        [queue ? 'Direcionamento' : 'Direcionamento interno',
-          triagem?.destino === 'emergencia' ? <span className="clinical-badge clinical-badge--emergency">{destination}</span> : destination],
-      ]} />
-    </div>
-  </Card>;
-}
-
-export function MedicalQueue({ atendimentos = [], indicadores, profissional, classificacoes = [], total, pagina, totalPaginas, onFilter }) {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [selectedId, setSelectedId] = useState(null);
-  const requestedStatus = searchParams.get('situacao');
+export function MedicalQueue() {
+  const [params, setParams] = useSearchParams();
+  const requestedStatus = params.get('situacao');
   const status = statuses.some(item => item.value === requestedStatus) ? requestedStatus : '';
-  const queue = atendimentos.filter(item => item.destino !== 'emergencia' && item.triagem?.destino !== 'emergencia');
-  const visible = status ? queue.filter(item => item.situacaoCodigo === status) : queue;
-  const selected = selectedId === null ? undefined : visible.find(item => item.id === selectedId);
+  const { requestConsultations, state } = useAuth();
+  const navigate = useNavigate();
+  const [filters, setFilters] = useState({ q: '', page: 1, status });
+  const page = filters.status === status ? filters.page : 1;
+  const { result, retry } = useApiRead(requestConsultations, consultationQueuePath({ q: filters.q, page, status }),
+    { refreshOnResume: true });
+  const [starting, setStarting] = useState(null);
+  const [message, setMessage] = useState('');
+  const pending = useRef(null);
+  const data = result?.data;
+  useEffect(() => () => pending.current?.abort(), []);
 
-  function updateFilters(event) {
-    const filters = Object.fromEntries(new FormData(event.currentTarget.form));
-    if (filters.situacao !== status) {
-      setSearchParams(filters.situacao ? { situacao: filters.situacao } : {}, { replace: true });
+  async function start(attendanceId) {
+    if (pending.current) return;
+    const abort = new AbortController();
+    pending.current = abort;
+    setStarting(attendanceId);
+    setMessage('');
+    try {
+      const saved = await requestConsultations('', { method: 'POST', body: { attendanceId }, signal: abort.signal });
+      if (!abort.signal.aborted) navigate(generatePath(medicalPaths.form, { consultationId: saved.id }));
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        setMessage(consultationError(error, 'start'));
+        retry();
+      }
+    } finally {
+      pending.current = null;
+      if (!abort.signal.aborted) setStarting(null);
     }
-    onFilter?.(filters);
+  }
+
+  function search({ q = '', status: nextStatus = '' }) {
+    setMessage('');
+    if (filters.q === q.trim() && page === 1 && nextStatus === status) retry();
+    setFilters({ q: q.trim(), page: 1, status: nextStatus });
+    if (nextStatus !== status) setParams(nextStatus ? { situacao: nextStatus } : {}, { replace: true });
   }
 
   return <>
-    <ClinicalHeading title="Fila de Atendimento" description="Acompanhamento dos pacientes encaminhados para consulta médica."
-      role="Médico(a)" professional={profissional} />
-    <ClinicalStats items={queueStats} values={indicadores} />
-    <Card className="clinical-list clinical-list--with-filters" title="Pacientes" action={<span className="clinical-muted">Registros: {total ?? '—'}</span>}>
-      <form className="clinical-filters clinical-list-filters" onSubmit={event => event.preventDefault()}>
-        <FormGrid>
-          <Field name="busca" type="search" label="Buscar paciente" placeholder="Nome ou identificação do paciente" onChange={updateFilters} />
-          <Field name="classificacaoRiscoId" label="Classificação de risco" placeholder="Todas as classificações" options={classificacoes} disabled={!classificacoes.length} onChange={updateFilters} />
-          <Field name="situacao" label="Status do atendimento" placeholder="Todos os status" options={statuses} value={status} onChange={updateFilters} />
+    <ClinicalHeading title="Fila de Atendimento" role="Médico(a)" professional={state.user.name} />
+    <ClinicalStats items={queueStats} values={data} />
+    <ClinicalSection title="Pacientes" description="Ordem de chegada, inclusive de dias anteriores."
+      action={<Button variant="outline" data-session-control disabled={!result} onClick={retry}>Atualizar</Button>}>
+      <Card><ClinicalFilters onFilter={search} submitLabel="Pesquisar">
+        <FormGrid columns={2}>
+          <Field name="q" type="search" label="Nome ou prontuário" maxLength={120} />
+          <Field key={status} name="status" label="Situação do atendimento" placeholder="Todas as situações"
+            options={statuses} defaultValue={status} />
         </FormGrid>
-      </form>
-      <ClinicalTable label="Fila de atendimento" size="large"
-        columns={['Paciente', 'Horário de chegada', 'Classificação de risco', 'Direcionamento', 'Status do atendimento', 'Ação']}
-        rows={visible.map(item => ({ id: item.id, cells: [
-          item.nomePaciente, item.horaChegada, item.classificacaoRisco ?? item.triagem?.classificacaoRisco,
-          triageDestinations.find(option => option.value === (item.destino ?? item.triagem?.destino))?.label,
-          item.situacao,
-          item.id != null && String(item.id).trim() && <div className="clinical-row-actions">
-            <Button variant="outline" aria-pressed={selected?.id === item.id} onClick={() => setSelectedId(item.id)}>Ver triagem</Button>
-            <ClinicalRecordLink path={medicalPaths.form} id={item.id}>Abrir atendimento</ClinicalRecordLink>
-          </div>,
-        ] }))}
-        emptyTitle="Nenhum paciente na fila de atendimento" description="Os pacientes encaminhados para consulta serão exibidos aqui." />
-      <div className="clinical-list-footer"><span>{visible.length ? `${visible.length} paciente(s) nesta página` : 'Nenhum paciente na fila'}</span>
-        <span>Página {pagina ?? '—'} de {totalPaginas ?? '—'}</span></div>
-    </Card>
-    <TriageSummary triagem={selected?.triagem} selected={Boolean(selected)} queue />
+      </ClinicalFilters></Card>
+      {message && <p role="alert">{message}</p>}
+      <Card className="clinical-list">
+        {!data ? <MedicalReadStatus result={result} retry={retry} /> : <>
+          <ClinicalTable label="Fila de atendimento" size="large"
+            columns={['Paciente', 'Prontuário', 'Chegada', 'Triagem concluída', 'Risco declarado pela Enfermagem', 'Situação', 'Responsável', 'Ação']}
+            rows={data.items.map(item => ({ id: item.attendanceId, cells: [
+              item.patientName, item.recordNumber, displayAttendanceTime(item.arrivedAt), displayAttendanceTime(item.triageFinalizedAt),
+              <DeclaredRisk code={item.riskClassification} />, attendanceStatuses[item.status], item.professionalName,
+              item.ownConsultationId
+                ? <Button variant="outline" to={generatePath(medicalPaths.form, { consultationId: item.ownConsultationId })}>Continuar consulta</Button>
+                : item.status === 'aguardando_consulta' && <Button disabled={Boolean(starting)} onClick={() => start(item.attendanceId)}>
+                  {starting === item.attendanceId ? 'Iniciando…' : 'Iniciar consulta'}</Button>,
+            ] }))}
+            emptyTitle={filters.q ? 'Nenhum atendimento encontrado' : 'Nenhum paciente na fila de atendimento'} />
+          <AttendancePagination page={data.page} limit={data.limit} total={data.total} label="Paginação da fila médica"
+            onPage={page => setFilters({ ...filters, page, status })} />
+        </>}
+      </Card>
+    </ClinicalSection>
   </>;
 }
 
-export function MedicalHistory({ registros = [], profissionais = [], situacoes = [], pagina, totalPaginas, onFilter, onPage }) {
+export function MedicalHistory() {
   return <>
-    <ClinicalHeading title="Histórico de Atendimentos" description="Consulta de registros médicos anteriores." />
-    <Card>
-      <ClinicalFilters onFilter={onFilter} submitLabel="Aplicar filtros" resetFirst>
-        <div className="clinical-history-filters">
-          <Field name="busca" type="search" label="Paciente ou prontuário" placeholder="Buscar por nome ou número do prontuário" />
-          <Field name="dataInicial" type="date" label="Data inicial" />
-          <Field name="dataFinal" type="date" label="Data final" />
-        </div>
-        <FormGrid columns={2}>
-          <Field name="profissionalId" label="Profissional responsável" placeholder="Selecionar profissional" options={profissionais} disabled={!profissionais.length} />
-          <Field name="situacao" label="Situação do registro" placeholder="Selecionar situação" options={situacoes} disabled={!situacoes.length} />
-        </FormGrid>
-        <label className="check-field"><input type="checkbox" name="somenteMeusAtendimentos" value="true" /> Somente meus atendimentos</label>
-      </ClinicalFilters>
-    </Card>
-    <Card className="clinical-list" title="Atendimentos" action={<span className="clinical-muted">Mais recentes primeiro</span>}>
-      <ClinicalTable label="Histórico de atendimentos médicos" size="history" icon="file-text"
-        columns={['Data e hora ↓', 'Paciente', 'Prontuário', 'Profissional responsável', 'Situação', 'Ações']}
-        rows={registros.map(item => ({ id: item.atendimentoId, cells: [
-          displayCalendarInput(item.dataHora) || null, item.nomePaciente, item.prontuario, item.profissional, item.situacao,
-          <ClinicalRecordLink path={medicalPaths.record} id={item.atendimentoId}>Ver atendimento</ClinicalRecordLink>,
-        ] }))}
-        emptyTitle="Nenhum atendimento encontrado" description="Os atendimentos registrados serão exibidos aqui." />
-      <div className="clinical-list-footer">
-        <span>{registros.length ? `${registros.length} registro(s) nesta página` : 'Nenhum registro'}</span>
-        <div className="clinical-row-actions">
-          <span>Página {pagina ?? '—'} de {totalPaginas ?? '—'}</span>
-          <Button variant="outline" icon="arrow-left" aria-label="Página anterior" disabled={!onPage || !(pagina > 1)} onClick={() => onPage(pagina - 1)} />
-          <Button variant="outline" icon="arrow-right" aria-label="Próxima página" disabled={!onPage || !(pagina < totalPaginas)} onClick={() => onPage(pagina + 1)} />
-        </div>
-      </div>
+    <ClinicalHeading title="Histórico de Atendimentos" />
+    <Card title="Histórico médico disponível na Entrega 6.2">
+      <Button to={medicalPaths.queue} variant="outline">Ir para a fila de atendimento</Button>
     </Card>
   </>;
 }

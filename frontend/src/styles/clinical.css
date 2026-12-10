@@ -449,7 +449,7 @@
 
 .clinical-triage-columns {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 16px;
   border-top: 1px solid var(--clinical-border);
   padding-top: 16px;
@@ -536,11 +536,11 @@
   min-height: 95px;
 }
 
-.clinical-form--triage [data-risk-category="vermelho"] { --triage-risk-color: #b42318; }
-.clinical-form--triage [data-risk-category="laranja"] { --triage-risk-color: #da6913; }
-.clinical-form--triage [data-risk-category="amarelo"] { --triage-risk-color: #d5a500; }
-.clinical-form--triage [data-risk-category="verde"] { --triage-risk-color: #287547; }
-.clinical-form--triage [data-risk-category="azul"] { --triage-risk-color: #175da8; }
+[data-risk-category="vermelho"] { --triage-risk-color: #b42318; }
+[data-risk-category="laranja"] { --triage-risk-color: #da6913; }
+[data-risk-category="amarelo"] { --triage-risk-color: #d5a500; }
+[data-risk-category="verde"] { --triage-risk-color: #287547; }
+[data-risk-category="azul"] { --triage-risk-color: #175da8; }
 
 .triage-risk-label {
   display: inline-flex;
@@ -622,10 +622,14 @@
 
 .clinical-nursing-measurement {
   display: grid;
-  grid-template-columns: minmax(160px, 1fr) 2fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   padding: 14px;
   border-radius: 10px;
+}
+
+.clinical-nursing-measurement h3 {
+  margin: 0;
 }
 
 .clinical-nursing-measurement p,
@@ -636,7 +640,11 @@
 }
 
 .clinical-nursing-measurement .clinical-summary {
-  grid-template-columns: repeat(auto-fit, minmax(77px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+
+.clinical-measurement-notes .clinical-summary {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .clinical-vitals {
