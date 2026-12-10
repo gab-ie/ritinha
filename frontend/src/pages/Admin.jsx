@@ -3,6 +3,7 @@ import { Button, Card, Empty, Field, FormGrid, Glyph, Stats } from '../component
 import { AdminHeading, AdminRecordLink, AdminRules, AdminTable } from '../components/AdminUI';
 import { accountStatuses, categories, movementTypes, optionLabel, profiles, recordOptions, registrationStatuses } from '../config/administration';
 import { adminCreatePaths, adminRecordPaths } from '../config/navigation';
+import { displayCalendarInput, readFilterValues } from '../config/dates';
 import '../styles/admin-forms.css';
 
 const overviewIndicators = [
@@ -25,7 +26,7 @@ export function AdminOverview({ indicadores, movimentacoes = [], alertas }) {
       <Card title="Movimentações recentes" description="Últimas operações administrativas e de estoque."
         action={<span className="admin-period">7 dias</span>}>
         <AdminTable label="Movimentações recentes" columns={['Item', 'Tipo de movimentação', 'Quantidade', 'Data']}
-          rows={movimentacoes.map(row => ({ id: row.id, cells: [row.produto, optionLabel(movementTypes, row.tipo), row.quantidade, row.dataHora] }))}
+          rows={movimentacoes.map(row => ({ id: row.id, cells: [row.produto, optionLabel(movementTypes, row.tipo), row.quantidade, displayCalendarInput(row.dataHora) || null] }))}
           title="Nenhuma movimentação registrada" />
       </Card>
       <Card title="Alertas de estoque" description="Reposição e validade dos produtos." className="admin-alerts">
@@ -65,7 +66,7 @@ const lists = {
     empty: 'Nenhum item encontrado', emptyDescription: 'Os produtos cadastrados serão exibidos aqui.', icon: 'package',
     action: 'Novo item', summary: 'Resumo do estoque', indicators: stockIndicators,
     cells: row => [
-      row.nome, optionLabel(categories, row.categoria), row.unidade, row.saldoDisponivel, row.estoqueMinimo, row.validadeMaisProxima,
+      row.nome, optionLabel(categories, row.categoria), row.unidade, row.saldoDisponivel, row.estoqueMinimo, displayCalendarInput(row.validadeMaisProxima) || null,
       row.situacaoEstoque, <AdminRecordLink path={adminRecordPaths.item} param="itemId" id={row.id}>Ver detalhes</AdminRecordLink>,
     ],
   },
@@ -77,7 +78,7 @@ const lists = {
     empty: 'Nenhuma movimentação encontrada', emptyDescription: 'Os registros de entrada, saída, transferência e ajuste serão exibidos aqui.', icon: 'arrow-left-right',
     action: 'Nova movimentação', summary: 'Resumo das movimentações', indicators: movementIndicators,
     cells: row => [
-      row.dataHora, optionLabel(movementTypes, row.tipo), row.produto, row.quantidade, row.origemDestino, row.situacao,
+      displayCalendarInput(row.dataHora) || null, optionLabel(movementTypes, row.tipo), row.produto, row.quantidade, row.origemDestino, row.situacao,
       <AdminRecordLink path={adminRecordPaths.item} param="itemId" id={row.itemId}>Ver item</AdminRecordLink>,
     ],
   },
@@ -153,7 +154,8 @@ export function AdminList({ kind, registros = [], indicadores, locais = [], loca
 
   function filter(event) {
     event.preventDefault();
-    onFilter?.(Object.fromEntries(new FormData(event.currentTarget)));
+    const values = readFilterValues(event.currentTarget);
+    if (values) onFilter?.(values);
   }
 
   return <>

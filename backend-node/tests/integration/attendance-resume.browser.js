@@ -80,7 +80,7 @@ async function withChrome(executable, visit) {
         }
         const evaluate = async (fn, ...args) => {
             const { result, exceptionDetails } = await send('Runtime.evaluate', {
-                expression: '(' + fn + ')(...' + JSON.stringify(args) + ')', returnByValue: true
+                expression: '(' + fn + ')(...' + JSON.stringify(args) + ')', returnByValue: true, awaitPromise: true
             });
             if (exceptionDetails) throw new Error(result.description);
             return result.value;
@@ -177,7 +177,120 @@ async function verifyPage(browser, origin, { desk, nurse, interceptRead }) {
     }
 }
 
-test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba', async () => {
+async function verifyClinical({ send, evaluate, target, paths }, origin, { desk, nurse, parallelNurse, interceptRead }) {
+    const request = async (url, method, headers, body, status = 201) => {
+        const res = await fetch(origin + url, { method, headers, body: JSON.stringify(body) });
+        assert.equal(res.status, status, url);
+        return res.json();
+    };
+    const patient = await request('/api/patients', 'POST', desk, { fullName: 'Pessoa sintética ficha', birthDate: '2000-01-01',
+        documentAbsenceReason: 'nao_possui' });
+    const attendance = await request('/api/attendances', 'POST', desk, { patientId: patient.id });
+    const started = await request('/api/triages', 'POST', nurse, { attendanceId: attendance.id });
+    const path = '/api/triages/' + started.id;
+    await send('Network.setCookie', { name: 'rita_session', value: nurse.Cookie.split('=')[1], url: origin,
+        httpOnly: true, sameSite: 'Strict' });
+    const text = value => until(() => evaluate(needle => document.body?.innerText.includes(needle), value), value);
+    const click = label => until(() => evaluate(needle => {
+        const button = [...document.querySelectorAll('button')].find(item => item.textContent.trim() === needle && !item.matches(':disabled'));
+        if (!button) return false;
+        button.click();
+        return true;
+    }, label), label);
+    const value = name => evaluate(field => document.querySelector('[name="' + field + '"]')?.value, name);
+    const fill = (name, next) => evaluate((field, input) => {
+        const element = document.querySelector('[name="' + field + '"]');
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value').set.call(element, input);
+        element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+    }, name, next);
+    async function background(check) {
+        const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+        await send('Target.activateTarget', { targetId });
+        await until(() => evaluate(() => document.hidden), 'ocultar a ficha');
+        await check();
+        await send('Target.activateTarget', { targetId: target.id });
+        await send('Target.closeTarget', { targetId });
+    }
+
+    await send('Page.navigate', { url: origin + '/enfermagem/ficha/' + started.id });
+    await until(() => evaluate(() => Boolean(document.querySelector('input[name=chiefComplaint]:enabled'))), 'abrir a ficha');
+    assert.ok(await evaluate(() => {
+        const top = name => document.querySelector(`[name=${name}]`).getBoundingClientRect().top;
+        const width = name => document.querySelector(`[name=${name}]`).getBoundingClientRect().width;
+        return top('systolicBp') === top('heartRate') && width('measurementNotes') > width('systolicBp');
+    }));
+    const complaint = 'Queixa sintética primeiro preenchimento';
+    await fill('chiefComplaint', complaint);
+    await fill('weightKg', '000062,50');
+    await fill('systolicBp', '120');
+    await fill('allergyStatus', 'desconhecida');
+    assert.equal(await value('riskClassification'), '');
+    await fill('riskClassification', 'verde');
+    assert.ok(await evaluate(() => Boolean(document.querySelector('.triage-risk-select[data-risk-category=verde]'))));
+    await text('Alterações não salvas.');
+
+    const unavailable = interceptRead('/api/auth/session', { status: 503 });
+    try {
+        await background(() => until(() => evaluate(() => Boolean(document.querySelector('[hidden][inert] input[name=chiefComplaint]'))),
+            'manter o rascunho oculto e inerte'));
+        await until(unavailable.started, 'iniciar a confirmação da sessão');
+        await unavailable.release();
+        await text('Sessão indisponível');
+        await click('Verificar sessão');
+        await text('Alterações não salvas.');
+        assert.equal(await value('chiefComplaint'), complaint);
+        assert.equal(await value('weightKg'), '000062,50');
+        assert.equal(await value('allergyStatus'), 'desconhecida');
+        assert.equal(await value('riskClassification'), 'verde');
+        assert.deepEqual(await evaluate(async () => [localStorage.length, sessionStorage.length, (await indexedDB.databases()).length]), [0, 0, 0]);
+        await click('Salvar rascunho');
+        await text('Rascunho salvo.');
+        await send('Page.reload');
+        await until(async () => await value('weightKg') === '62,5', 'retomar o valor decimal persistido');
+        assert.equal(await value('chiefComplaint'), complaint);
+        assert.equal(await value('riskClassification'), 'verde');
+
+        await fill('chiefComplaint', 'Alteração local sintética');
+        await background(() => request(path, 'PATCH', parallelNurse, { version: 1,
+            chiefComplaint: 'Alteração persistida na segunda sessão', riskClassification: 'amarelo',
+            destination: 'sala_espera' }, 200));
+        await text('A ficha mudou em outra sessão.');
+        assert.equal(await value('chiefComplaint'), 'Alteração local sintética');
+        assert.ok(await evaluate(() => document.querySelector('input[name=chiefComplaint]').matches(':disabled')));
+        await click('Descartar alterações locais e carregar versão atual');
+        assert.equal(await value('chiefComplaint'), 'Alteração persistida na segunda sessão');
+        await fill('riskClassification', 'vermelho');
+        await text('A conclusão pelo fluxo comum de espera não está disponível para a classificação vermelha.');
+        await fill('destination', 'emergencia');
+        const emergencyNotice = 'O fluxo operacional de emergência não está contemplado.';
+        const directionText = () => evaluate(() => document.querySelector('select[name=destination]').closest('.form-section').innerText);
+        assert.ok(!(await directionText()).includes(emergencyNotice));
+        await click('Finalizar triagem');
+        await text(emergencyNotice);
+        assert.ok((await directionText()).includes(emergencyNotice));
+        assert.ok(await evaluate(() => !document.body.innerText.includes('Confirmar finalização')));
+        await fill('riskClassification', 'amarelo');
+        await fill('destination', 'sala_espera');
+        await click('Finalizar triagem');
+        await click('Confirmar finalização');
+        await text('Triagem finalizada e atendimento encaminhado para consulta.');
+        await text('Aguardando consulta');
+        await text('62,5 kg');
+        await text('120 mmHg');
+        await text('Não registrado');
+        await text('Amarelo — Urgente');
+        assert.ok(await evaluate(() => Boolean(document.querySelector('.triage-risk-label[data-risk-category=amarelo]'))));
+        assert.equal(await value('chiefComplaint'), undefined);
+        assert.ok(!paths.includes('/api/auth/session/activity'));
+        const reception = await request('/api/attendances/' + attendance.id, 'GET', desk, undefined, 200);
+        assert.equal(reception.status, 'aguardando_consulta');
+        assert.equal(reception.clinical, undefined);
+    } finally {
+        interceptRead.cleanup();
+    }
+}
+
+test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba', async t => {
     const executable = process.env.RITA_CHROME_PATH;
     assert.ok(executable, 'Informe RITA_CHROME_PATH para executar este teste de navegador.');
     const dist = resolve(process.env.RITA_BROWSER_DIST ?? join(__dirname, '../../../frontend/dist'));
@@ -200,7 +313,7 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                 const Triage = defineTriage(sequelize, Attendance, User);
                 const password = 'Conta sintética ' + randomUUID();
                 const passwordHash = await hashPassword(password);
-                for (const role of ['recepcao', 'enfermagem']) {
+                for (const role of ['recepcao', 'enfermagem', 'admin']) {
                     await User.create({ username: role, email: role + '@example.invalid', full_name: 'Pessoa ' + role,
                         role, is_active: true, password_hash: passwordHash });
                 }
@@ -262,6 +375,37 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                     const desk = await login('recepcao');
                     const nurse = await login('enfermagem');
                     await withChrome(executable, browser => verifyPage(browser, origin, { desk, nurse, interceptRead }));
+                    await t.test('ficha preserva rascunho, detecta conflito, retoma o salvo e finaliza para consulta', async () => {
+                        const activeDesk = await login('recepcao');
+                        const parallelNurse = await login('enfermagem');
+                        await withChrome(executable, browser => verifyClinical(browser, origin, {
+                            desk: activeDesk, nurse, parallelNurse, interceptRead
+                        }));
+                    });
+                    await t.test('filtros de datas usam formato brasileiro, validam e limpam no Chrome', async () => {
+                        const admin = await login('admin');
+                        await withChrome(executable, async ({ send, evaluate }) => {
+                            await send('Network.setCookie', { name: 'rita_session', value: admin.Cookie.split('=')[1],
+                                url: origin, httpOnly: true, sameSite: 'Strict' });
+                            await send('Page.navigate', { url: origin + '/admin/relatorios' });
+                            await until(() => evaluate(() => !!document.querySelector('input[name=dataInicial]')), 'abrir os filtros');
+                            const edit = value => evaluate(entered => {
+                                const input = document.querySelector('input[name=dataInicial]');
+                                input.focus();
+                                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, entered);
+                                input.dispatchEvent(new Event('input', { bubbles: true }));
+                                input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+                                return [input.type, input.value, input.validationMessage];
+                            }, value);
+                            assert.deepEqual(await edit('29022024'), ['text', '29/02/2024', '']);
+                            assert.match((await edit('29022025'))[2], /DD\/MM\/AAAA/);
+                            await evaluate(() => { document.querySelector('form.admin-report-form').reset(); });
+                            assert.deepEqual(await evaluate(() => {
+                                const input = document.querySelector('input[name=dataInicial]');
+                                return [input.value, input.validationMessage];
+                            }), ['', '']);
+                        });
+                    });
                 } finally {
                     interceptRead.cleanup();
                     await new Promise((done, failed) => server.close(error => error ? failed(error) : done()));

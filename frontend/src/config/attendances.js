@@ -1,3 +1,5 @@
+import { operationalDateTime } from './dates.js';
+
 export const attendanceStatuses = {
   aguardando_triagem: 'Aguardando triagem',
   em_triagem: 'Em triagem',
@@ -13,14 +15,8 @@ export const attendanceOperations = {
   attendance_cancelled: 'Atendimento cancelado',
 };
 
-const dateTime = new Intl.DateTimeFormat('pt-BR', {
-  timeZone: 'America/Sao_Paulo',
-  dateStyle: 'short',
-  timeStyle: 'short',
-});
-
 export function displayAttendanceTime(value) {
-  return value ? dateTime.format(new Date(value)) : '—';
+  return value ? operationalDateTime.format(new Date(value)) : '—';
 }
 
 export function attendanceError(error, writing = false) {

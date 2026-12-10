@@ -3,6 +3,7 @@ import { useParams } from 'react-router';
 import { Button, Card, FormGrid } from '../components/UI';
 import { ClinicalField, ClinicalHeading, ClinicalRecordUnavailable, ClinicalSummary, ClinicalTable } from '../components/ClinicalUI';
 import { medicalPaths } from '../config/navigation';
+import { displayCalendarInput } from '../config/dates';
 import { TriageSummary } from './Medical';
 
 const sections = [
@@ -54,7 +55,7 @@ function NursingMeasurements({ triagem }) {
     <div>
       <h3>Última aferição • enfermagem</h3>
       {!nursingVitals.some(([, key]) => triagem?.[key] != null && triagem[key] !== '') && <p>Nenhuma aferição registrada</p>}
-      <small>Registro: {triagem?.dataHoraAfericao || '—'} • somente leitura</small>
+      <small>Registro: {displayCalendarInput(triagem?.dataHoraAfericao) || '—'} • somente leitura</small>
     </div>
     <ClinicalSummary fields={nursingVitals.map(([label, key, unit]) => [label, `${triagem?.[key] ?? '—'} ${unit}`])} />
   </div>;
@@ -147,7 +148,7 @@ export function MedicalRecord({ atendimento, readOnly = false }) {
       action={<span className="clinical-badge">{readOnly ? 'Somente leitura' : record?.situacao || 'Aguardando dados'}</span>}>
       <ClinicalSummary fields={[
         ['Nascimento / idade', paciente?.nascimentoIdade], ['Prontuário', paciente?.prontuario],
-        ['Data e horário do atendimento', dataHoraAtendimento], ['Médica responsável', profissionalResponsavel || 'Não informado'],
+        ['Data e horário do atendimento', displayCalendarInput(dataHoraAtendimento) || null], ['Médica responsável', profissionalResponsavel || 'Não informado'],
       ]} />
     </Card>
     <TriageSummary triagem={triagem} />
@@ -197,7 +198,7 @@ export function MedicalRecord({ atendimento, readOnly = false }) {
           action={<span className="clinical-badge">{readOnly ? consulta?.situacao || '—' : consulta?.situacao || 'Pendente de validação'}</span>}>
           <ClinicalSummary fields={[
             ['Médica responsável', profissionalResponsavel || 'Não informado'], ['Registro profissional', consulta?.registroProfissional],
-            ['Data e hora do registro', consulta?.dataHoraRegistro],
+            ['Data e hora do registro', displayCalendarInput(consulta?.dataHoraRegistro) || null],
           ]} />
           <div className="clinical-inline-heading">
             <ClinicalField name="situacaoAssinatura" label="Assinatura / validação profissional"

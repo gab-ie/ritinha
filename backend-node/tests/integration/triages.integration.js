@@ -23,6 +23,7 @@ const previous = ['20261206000000-create-users', '20261206010000-create-auth-ses
     '20261208000000-add-user-management', '20261208010000-add-user-access-management',
     '20261208020000-create-patients', '20261208030000-create-attendances'];
 const migration = require('../../migrations/20261209000000-create-triages');
+const clinicalMigration = require('../../migrations/20261210000000-add-triage-records');
 const sqlError = code => error => error.original?.code === code;
 
 test('início de triagem em esquema exclusivo de rita_test', async t => {
@@ -301,5 +302,306 @@ async function verify(t, schema, db, app) {
         await assert.rejects(migration.down({ context: db.getQueryInterface() }, schema), sqlError('23514'));
         await get(root + '/' + saved.id).expect(200).expect(saved);
         assert.equal((await audit(id)).length, 2);
+    });
+
+    const detail = (id, headers = nurse) => get(root + '/' + id + '/clinical', headers);
+    const patch = (id, body, headers = nurse) => api.patch(root + '/' + id).set(headers).send(body);
+    const finalize = (id, body, headers = nurse) => post(root + '/' + id + '/finalize', body, headers);
+    const clinicalEvents = id => select(`SELECT attendance_id, actor_id, operation, changed_fields, previous_status, next_status, occurred_at
+        FROM ${schema}.triage_events WHERE triage_id = $id ORDER BY occurred_at`, { id });
+    const startFixture = async () => (await start(await waiting('Pessoa sintética ficha clínica')).expect(201)).body;
+    const minimal = { chiefComplaint: 'Queixa sintética', riskClassification: 'verde', destination: 'sala_espera' };
+    const ready = async record => (await patch(record.id, { version: 0, ...minimal }).expect(200)).body;
+    const existing = await startFixture();
+
+    await t.test('a oitava migration preserva as fichas iniciadas e permite reversão antes de registros clínicos', async () => {
+        const context = db.getQueryInterface();
+        await clinicalMigration.up({ context }, schema);
+        const res = await detail(existing.id).expect(200);
+        assert.deepEqual(res.body.attendance, existing.attendance);
+        assert.equal(res.body.startedAt, existing.startedAt);
+        assert.equal(res.body.version, 0);
+        assert.equal(res.body.finalizedAt, null);
+        assert.ok(Object.values(res.body.clinical).every(value => value === null));
+        const types = await select(`SELECT column_name, data_type, numeric_precision, numeric_scale, is_nullable
+            FROM information_schema.columns WHERE table_schema = $schema AND table_name = 'triages'
+            AND column_name IN ('weight_kg', 'capillary_glucose', 'version') ORDER BY column_name`, { schema });
+        assert.deepEqual(types, [
+            { column_name: 'capillary_glucose', data_type: 'smallint', numeric_precision: 16, numeric_scale: 0, is_nullable: 'YES' },
+            { column_name: 'version', data_type: 'integer', numeric_precision: 32, numeric_scale: 0, is_nullable: 'NO' },
+            { column_name: 'weight_kg', data_type: 'numeric', numeric_precision: 6, numeric_scale: 2, is_nullable: 'YES' }
+        ]);
+        await clinicalMigration.down({ context }, schema);
+        await get(root + '/' + existing.id).expect(200).expect(existing);
+        await clinicalMigration.up({ context }, schema);
+        await detail(existing.id).expect(200).expect(res.body);
+    });
+
+    await t.test('preserva campos omitidos, permite limpar opcionais e registra somente mudanças efetivas', async () => {
+        const id = existing.id;
+        const draft = { version: 0, chiefComplaint: '  Queixa sintética  ', weightKg: '62.5', heartRate: 68,
+            temperatureC: '37.1', narrative: 'Primeira linha\r\nSegunda linha' };
+        const res = await patch(id, draft).expect(200);
+        const fields = res.body.clinical;
+        assert.equal(res.body.version, 1);
+        assert.equal(res.body.attendance.status, 'em_triagem');
+        assert.equal(fields.chiefComplaint, 'Queixa sintética');
+        assert.equal(fields.weightKg, '62.50');
+        assert.equal(fields.temperatureC, '37.1');
+        assert.equal(fields.heartRate, 68);
+        assert.equal(fields.narrative, 'Primeira linha\nSegunda linha');
+        await detail(id, await login('enfermagem')).expect(200).expect(res.body);
+        await patch(id, { ...draft, version: 1 }).expect(200).expect(res.body);
+        assert.equal((await clinicalEvents(id)).length, 1);
+        const cleaned = await patch(id, { version: 1, narrative: null, allergyStatus: 'desconhecida' }).expect(200);
+        assert.equal(cleaned.body.clinical.narrative, null);
+        assert.equal(cleaned.body.clinical.allergyStatus, 'desconhecida');
+        assert.equal(cleaned.body.clinical.chiefComplaint, fields.chiefComplaint);
+        assert.equal(cleaned.body.clinical.weightKg, fields.weightKg);
+        assert.equal(cleaned.body.version, 2);
+        const events = await clinicalEvents(id);
+        assert.deepEqual(events[1], { attendance_id: existing.attendance.id, actor_id: users.enfermagem.id, operation: 'triage_updated',
+            changed_fields: ['narrative', 'allergy_status'], previous_status: null, next_status: null, occurred_at: events[1].occurred_at });
+    });
+
+    await t.test('valida formatos, relações, ausências, autoria da classificação e campos controlados', async () => {
+        const { id } = await startFixture();
+        for (const input of [{ version: '0' }, { version: 0, weightKg: 62.5 }, { version: 0, heightM: '1,8' },
+            { version: 0, temperatureC: '37.12' }, { version: 0, oxygenSaturationPct: '101' },
+            { version: 0, heartRate: 4.1 }, { version: 0, systolicBp: -1 }, { version: 0, riskClassification: '\0' },
+            { version: 0, relevantHistory: 'x'.repeat(2001) }, { version: 0, allergyStatus: 'sim' },
+            { version: 0, allergyDetails: 'Sem estado de presença' }, { version: 0, riskProtocol: 'Indicação sintética' },
+            { version: 0, chiefComplaint: '  ' }]) await patch(id, input).expect(422);
+        for (const key of ['id', 'startedBy', 'finalizedAt', 'finalizedBy', 'riskClassifiedAt', 'riskClassifiedBy', 'status']) {
+            await patch(id, { version: 0, [key]: randomUUID() }).expect(400);
+        }
+        await finalize(id, { version: 0, chiefComplaint: 'Fechamento fora do rascunho' }).expect(400);
+        await finalize(id, { version: 0 }).expect(422).expect(r => assert.equal(r.body.error.code, 'TRIAGE_FINALIZATION_INCOMPLETE'));
+        await patch(id, { version: 0, allergyStatus: 'ausencia_relatada' }).expect(200);
+        const manual = await patch(id, { version: 1, allergyStatus: 'presenca_relatada', allergyDetails: 'Relato sintético',
+            riskClassification: minimal.riskClassification, riskProtocol: 'Identificação declarada no teste' }).expect(200);
+        assert.equal(manual.body.clinical.riskClassification, minimal.riskClassification);
+        assert.equal(manual.body.clinical.allergyDetails, 'Relato sintético');
+        assert.equal(manual.body.riskClassifiedBy, users.enfermagem.id);
+        assert.ok(Date.parse(manual.body.riskClassifiedAt) >= Date.parse(manual.body.startedAt));
+        await patch(id, { version: 2, riskClassification: null }).expect(422);
+        const cleared = await patch(id, { version: 2, riskClassification: null, riskProtocol: null,
+            allergyStatus: null, allergyDetails: null }).expect(200);
+        assert.equal(cleared.body.clinical.allergyStatus, null);
+        assert.equal(cleared.body.riskClassifiedBy, null);
+        assert.equal(cleared.body.riskClassifiedAt, null);
+    });
+
+    await t.test('a API aceita somente os cinco códigos canônicos e mantém ausência independente do destino', async () => {
+        const { id } = await startFixture();
+        const categories = ['vermelho', 'laranja', 'amarelo', 'verde', 'azul'];
+        for (const [version, category] of categories.entries()) {
+            const { body } = await patch(id, { version, riskClassification: category }).expect(200);
+            assert.equal(body.clinical.riskClassification, category);
+            assert.equal(body.clinical.destination, null);
+            assert.equal(body.riskClassifiedBy, users.enfermagem.id);
+            await detail(id).expect(200).expect(body);
+        }
+        for (const value of ['Azul', 'azul ', ' verde', 'Não urgente', 'cinza', '', 2, {}]) {
+            await patch(id, { version: 5, riskClassification: value }).expect(422);
+        }
+        const { body } = await patch(id, { version: 5, riskClassification: null, destination: 'emergencia' }).expect(200);
+        assert.equal(body.clinical.riskClassification, null);
+        assert.equal(body.clinical.destination, 'emergencia');
+        assert.equal(body.riskClassifiedBy, null);
+    });
+
+    await t.test('um texto legado permanece no rascunho e na ficha concluída até eventual alteração autorizada da ficha aberta', async () => {
+        const open = await startFixture();
+        const closed = await startFixture();
+        const legacy = 'Registro textual anterior — sem código de categoria';
+        const seedLegacy = async id => db.query(`UPDATE ${schema}.triages SET chief_complaint = 'Registro sintético',
+            risk_classification = $legacy, destination = 'sala_espera' WHERE id = $id`, { bind: { id, legacy } });
+        await seedLegacy(open.id);
+        await seedLegacy(closed.id);
+        await db.transaction(async transaction => {
+            await db.query(`UPDATE ${schema}.triages SET finalized_by = started_by WHERE id = $id`,
+                { bind: { id: closed.id }, transaction });
+            await db.query(`UPDATE ${schema}.attendances SET status = 'aguardando_consulta' WHERE id = $id`,
+                { bind: { id: closed.attendance.id }, transaction });
+        });
+
+        const { body: completed } = await detail(closed.id).expect(200);
+        assert.equal(completed.clinical.riskClassification, legacy);
+        assert.equal(completed.attendance.status, 'aguardando_consulta');
+        await patch(closed.id, { version: completed.version, riskClassification: 'azul' }).expect(409);
+        await detail(closed.id).expect(200).expect(completed);
+
+        const { body: draft } = await patch(open.id, { version: 1, observations: 'Observação sintética' }).expect(200);
+        assert.equal(draft.clinical.riskClassification, legacy);
+        await finalize(open.id, { version: draft.version }).expect(422)
+            .expect(r => assert.equal(r.body.error.code, 'TRIAGE_LEGACY_RISK_CLASSIFICATION'));
+        await detail(open.id).expect(200).expect(draft);
+        const { body: revised } = await patch(open.id, { version: draft.version, riskClassification: 'verde' }).expect(200);
+        assert.equal(revised.clinical.riskClassification, 'verde');
+        await finalize(open.id, { version: revised.version }).expect(200);
+    });
+
+    await t.test('decimais conservam a precisão declarada sem arredondar e zero tem significado distinto de nulo', async () => {
+        const { id } = await startFixture();
+        const { body } = await patch(id, { version: 0, weightKg: '62.01', heightM: '1.753', temperatureC: '36.5',
+            oxygenSaturationPct: '100.0', capillaryGlucose: 0, diastolicBp: 80 }).expect(200);
+        assert.equal(body.clinical.weightKg, '62.01');
+        assert.equal(body.clinical.heightM, '1.753');
+        assert.equal(body.clinical.temperatureC, '36.5');
+        assert.equal(body.clinical.oxygenSaturationPct, '100.0');
+        assert.equal(body.clinical.capillaryGlucose, 0);
+        assert.equal(body.clinical.systolicBp, null);
+        for (const values of [{ heightM: '1.7531' }, { weightKg: '62.019' }, { weightKg: '62,01' },
+            { oxygenSaturationPct: '100.1' }, { systolicBp: '120' }]) await patch(id, { version: 1, ...values }).expect(422);
+        await detail(id).expect(200).expect(body);
+    });
+
+    await t.test('restringe leitura, edição e finalização ao autor autorizado e exige origem, CSRF e sessão', async () => {
+        const { id } = await startFixture();
+        const otherNurse = await login('enfermagem2');
+        for (const [headers, code] of [[{}, 401], [reception, 403], [logins.medico, 403], [logins.admin, 403], [otherNurse, 403]]) {
+            await detail(id, headers).expect(code);
+            await patch(id, { version: 0, ...minimal }, headers).expect(code);
+            await finalize(id, { version: 0 }, headers).expect(code);
+        }
+        await patch(id, { version: 0 }).unset('X-CSRF-Token').expect(403);
+        await finalize(id, { version: 0 }).set('Origin', 'https://example.invalid').expect(403);
+        await detail(randomUUID()).expect(404);
+        await patch(randomUUID(), { version: 0 }).expect(404);
+        assert.deepEqual(await clinicalEvents(id), []);
+    });
+
+    await t.test('a limitação de emergência preserva a classificação vermelha e o destino declarado', async () => {
+        const record = await startFixture();
+        const { body: draft } = await patch(record.id, { version: 0, ...minimal, riskClassification: 'vermelho' }).expect(200);
+        await finalize(record.id, { version: draft.version }).expect(422)
+            .expect(r => assert.equal(r.body.error.code, 'TRIAGE_DESTINATION_UNSUPPORTED'));
+        await detail(record.id).expect(200).expect(draft);
+        assert.equal(draft.clinical.destination, 'sala_espera');
+        assert.equal(draft.clinical.riskClassification, 'vermelho');
+        assert.equal(draft.attendance.status, 'em_triagem');
+        assert.deepEqual((await clinicalEvents(record.id)).map(event => event.operation), ['triage_updated']);
+    });
+
+    await t.test('conclui para consulta, preserva o histórico imutável e mantém a projeção administrativa mínima', async () => {
+        const record = await startFixture();
+        const { id, attendance } = record;
+        const before = (await get('/api/attendances/overview', reception).expect(200)).body.counts;
+        const { body: draft } = await patch(id, { version: 0, ...minimal, destination: 'emergencia' }).expect(200);
+        await finalize(id, { version: draft.version }).expect(422)
+            .expect(r => assert.equal(r.body.error.code, 'TRIAGE_DESTINATION_UNSUPPORTED'));
+        const { body: persisted } = await patch(id, { version: draft.version, destination: 'sala_espera' }).expect(200);
+        const queueBefore = (await queue('?q=' + attendance.patient.recordNumber).expect(200)).body;
+        assert.equal(queueBefore.total, 1);
+        assert.ok(!JSON.stringify(queueBefore).includes(minimal.riskClassification));
+        const { body: result } = await finalize(id, { version: persisted.version }).expect(200);
+        assert.equal(result.version, persisted.version + 1);
+        assert.equal(result.finalizedBy, users.enfermagem.id);
+        assert.equal(result.attendance.id, attendance.id);
+        assert.equal(result.attendance.status, 'aguardando_consulta');
+        assert.deepEqual(result.clinical, persisted.clinical);
+        assert.ok(Date.parse(result.finalizedAt) >= Date.parse(result.riskClassifiedAt));
+        await detail(id).expect(200).expect(result);
+        await detail(id, await login('enfermagem2')).expect(403);
+        await finalize(id, { version: result.version }).expect(409);
+        await patch(id, { version: result.version, chiefComplaint: 'Alteração indevida' }).expect(409);
+        await cancel(attendance.id).expect(409);
+        const event = (await clinicalEvents(id)).at(-1);
+        assert.deepEqual(event, { attendance_id: attendance.id, actor_id: result.finalizedBy, operation: 'triage_finalized',
+            changed_fields: ['finalized_by', 'finalized_at'], previous_status: 'em_triagem', next_status: 'aguardando_consulta',
+            occurred_at: event.occurred_at });
+        const list = (await queue('?q=' + attendance.patient.recordNumber).expect(200)).body;
+        assert.equal(list.total, 0);
+        assert.equal(list.inTriage, queueBefore.inTriage - 1);
+        assert.equal(list.awaiting, queueBefore.awaiting);
+        const after = (await get('/api/attendances/overview', reception).expect(200)).body;
+        assert.deepEqual(after.counts, before);
+        assert.equal(after.movement.find(item => item.id === attendance.id).status, 'aguardando_consulta');
+        const adminView = (await get('/api/attendances/' + attendance.id, reception).expect(200)).body;
+        assert.equal(adminView.status, 'aguardando_consulta');
+        assert.ok(!JSON.stringify(adminView).includes(minimal.riskClassification));
+        await assert.rejects(app.query(`UPDATE ${schema}.triages SET observations = 'mudança' WHERE id = $id`, { bind: { id } }), sqlError('23514'));
+        await assert.rejects(app.query(`UPDATE ${schema}.attendances SET status = 'em_triagem' WHERE id = $id`,
+            { bind: { id: attendance.id } }), sqlError('23514'));
+    });
+
+    await t.test('conflitos entre sessões e entre edição e finalização nunca sobrescrevem a versão mais nova', async () => {
+        const record = await startFixture();
+        const second = await login('enfermagem');
+        for (const action of [patch, finalize]) {
+            const { version } = action === patch ? await ready(record) : (await detail(record.id)).body;
+            const last = action === patch ? { version, narrative: 'Sessão 2' } : { version };
+            const responses = await Promise.all([patch(record.id, { version, observations: 'Sessão 1 na versão ' + version }),
+                action(record.id, last, second)]);
+            assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+            const saved = responses.find(r => r.status === 200).body;
+            assert.equal(saved.version, version + 1);
+            await detail(record.id).expect(200).expect(saved);
+        }
+        assert.equal((await clinicalEvents(record.id)).length, 3);
+    });
+
+    await t.test('sessão revogada ou expirada durante operações clínicas impede editar e finalizar', async () => {
+        const record = await ready(await startFixture());
+        for (const action of [patch, finalize]) {
+            const headers = await login('enfermagem');
+            let pending;
+            try {
+                await db.transaction(async transaction => {
+                    const table = action === patch ? 'users' : 'attendances';
+                    await db.query(`SELECT id FROM ${schema}.${table} WHERE id = $id FOR UPDATE`,
+                        { bind: { id: action === patch ? users.enfermagem.id : record.attendance.id }, transaction });
+                    pending = action(record.id, action === patch ? { version: record.version, narrative: 'Recusado' } : { version: record.version },
+                        headers).then(res => res.status);
+                    await waitLock(table);
+                    if (action === patch) await db.query(`DELETE FROM ${schema}.auth_sessions WHERE csrf_token = $csrf`,
+                        { bind: { csrf: headers['X-CSRF-Token'] }, transaction });
+                    else now += config.idleMs + 1;
+                });
+                assert.equal(await pending, 401);
+            } finally {
+                await pending;
+                if (action === finalize) now -= config.idleMs + 1;
+            }
+        }
+        await detail(record.id, await login('enfermagem')).expect(200).expect(record);
+        assert.equal((await clinicalEvents(record.id)).length, 1);
+    });
+
+    await t.test('falha de auditoria impede edição e conclusão e preserva o estado administrativo', async sub => {
+        const record = await ready((await start(await waiting('Pessoa sintética atomicidade'), await login('enfermagem')).expect(201)).body);
+        sub.mock.method(console, 'error', () => {});
+        await db.query(`ALTER TABLE ${schema}.triage_events ADD CONSTRAINT reject_clinical_event CHECK (false) NOT VALID`);
+        try {
+            await patch(record.id, { version: record.version, narrative: 'Alteração sintética' }).expect(500);
+            await finalize(record.id, { version: record.version }).expect(500);
+            await detail(record.id).expect(200).expect(record);
+            const receptionView = (await get('/api/attendances/' + record.attendance.id, reception).expect(200)).body;
+            assert.equal(receptionView.status, 'em_triagem');
+            assert.equal((await clinicalEvents(record.id)).length, 1);
+        } finally { await db.query(`ALTER TABLE ${schema}.triage_events DROP CONSTRAINT reject_clinical_event`); }
+    });
+
+    await t.test('constraints, autoria e privilégios protegem tabelas e a reversão recusa dados clínicos gravados', async () => {
+        const record = await startFixture();
+        const id = record.id;
+        const table = schema + '.triages', events = schema + '.triage_events';
+        const update = sql => app.query(`UPDATE ${table} SET ${sql} WHERE id = $id`, { bind: { id } });
+        for (const assignment of ["destination = 'inventado'", 'oxygen_saturation_pct = 101', "allergy_details = 'sem estado'"]) {
+            await assert.rejects(update(assignment), sqlError('23514'));
+        }
+        await assert.rejects(update('systolic_bp = 32768'), sqlError('22003'));
+        await assert.rejects(update("chief_complaint = repeat('a',501)"), sqlError('22001'));
+        for (const assignment of ['version = 0', 'finalized_at = now()', 'risk_classified_at = now()', 'started_by = gen_random_uuid()']) {
+            await assert.rejects(update(assignment), sqlError('42501'));
+        }
+        for (const sql of [`DELETE FROM ${table}`, `SELECT * FROM ${events}`, `DELETE FROM ${events}`,
+            `UPDATE ${events} SET operation = 'triage_updated'`, `TRUNCATE ${events}`,
+            `INSERT INTO ${events} (occurred_at) VALUES (now())`]) await assert.rejects(app.query(sql), sqlError('42501'));
+        await assert.rejects(app.query(`UPDATE ${schema}.attendances SET status = 'aguardando_consulta' WHERE id = $id`,
+            { bind: { id: record.attendance.id } }), sqlError('23514'));
+        await assert.rejects(clinicalMigration.down({ context: db.getQueryInterface() }, schema), sqlError('23514'));
+        await detail(id).expect(200);
     });
 }

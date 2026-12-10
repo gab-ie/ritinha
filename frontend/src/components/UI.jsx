@@ -1,5 +1,6 @@
 import { Link } from 'react-router';
-import { useId } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { displayCalendarInput, parseCalendarInput } from '../config/dates';
 import {
   Activity, ArrowLeft, ArrowRight, ArrowLeftRight, CalendarDays,
   ChartNoAxesColumn, ChevronDown, CircleCheck, ClipboardList, Clock, FileText, House,
@@ -63,6 +64,49 @@ export function DataTable({ columns, children, empty, scrollLabel }) {
     {empty}
   </div>;
 }
+function CalendarInput({ type, placeholder, defaultValue, value, onChange, ...props }) {
+  const ref = useRef(null);
+  const [error, setError] = useState('');
+  const errorId = useId();
+  const withTime = type === 'datetime-local';
+  const format = withTime ? 'DD/MM/AAAA HH:mm' : 'DD/MM/AAAA';
+  useEffect(() => {
+    const input = ref.current;
+    const form = input.form;
+    const clearError = () => { input.setCustomValidity(''); setError(''); };
+    form?.addEventListener('reset', clearError);
+    return () => form?.removeEventListener('reset', clearError);
+  }, []);
+
+  function validate(input) {
+    const parsed = parseCalendarInput(input.value, withTime);
+    input.setCustomValidity(parsed === null || (parsed === '' && input.required) ? `Informe uma data válida no formato ${format}.` : '');
+    return parsed;
+  }
+
+  return <><input {...props} ref={ref} type="text" data-calendar={type} inputMode={withTime ? 'text' : 'numeric'}
+    aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}
+    placeholder={placeholder ?? format} defaultValue={value === undefined ? displayCalendarInput(defaultValue) : undefined}
+    value={value === undefined ? undefined : displayCalendarInput(value)}
+    onChange={event => { validate(event.currentTarget); setError(''); onChange?.(event); }}
+    onInvalid={event => {
+      validate(event.currentTarget);
+      setError(event.currentTarget.validationMessage);
+    }}
+    onBlur={event => {
+      const input = event.currentTarget;
+      const parsed = validate(input);
+      setError(input.validationMessage);
+      if (parsed === null) return;
+      const formatted = displayCalendarInput(parsed);
+      if (input.value === formatted) return;
+      input.value = formatted;
+      onChange?.(event);
+    }} />
+    {error && <small id={errorId} className="login-message" role="alert">{error}</small>}
+  </>;
+}
+
 export function Field({
   label, name = label, hint, placeholder, type = 'text', options, required = false, multi = false,
   readOnly = false, disabled = false, defaultValue, value, onChange, inputMode, min, step, pattern, maxLength,
@@ -75,6 +119,7 @@ export function Field({
       const { value, label: optionLabel } = typeof option === 'string' ? { value: option, label: option } : option;
       return <option key={value} value={value}>{optionLabel}</option>;
     })}</select><Glyph name="chevron-down" size={15}/></span>
+    : type === 'date' || type === 'datetime-local' ? <CalendarInput {...common} type={type} placeholder={placeholder} />
     : <input {...common} type={type} inputMode={inputMode} min={min} step={step} pattern={pattern} maxLength={maxLength} placeholder={placeholder || ''} />}
   </label>;
 }

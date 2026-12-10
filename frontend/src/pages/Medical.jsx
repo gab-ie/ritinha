@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router';
 import { Button, Card, Field, FormGrid, Glyph, Shortcut } from '../components/UI';
 import { ClinicalFilters, ClinicalHeading, ClinicalRecordLink, ClinicalSection, ClinicalStats, ClinicalSummary, ClinicalTable } from '../components/ClinicalUI';
 import { medicalPaths, triageDestinations } from '../config/navigation';
+import { displayCalendarInput } from '../config/dates';
 
 const overviewStats = [
   ['aguardando', 'Pacientes aguardando consulta', 'users', 'green', 'Fila médica'],
@@ -154,7 +155,7 @@ export function MedicalHistory({ registros = [], profissionais = [], situacoes =
       <ClinicalTable label="Histórico de atendimentos médicos" size="history" icon="file-text"
         columns={['Data e hora ↓', 'Paciente', 'Prontuário', 'Profissional responsável', 'Situação', 'Ações']}
         rows={registros.map(item => ({ id: item.atendimentoId, cells: [
-          item.dataHora, item.nomePaciente, item.prontuario, item.profissional, item.situacao,
+          displayCalendarInput(item.dataHora) || null, item.nomePaciente, item.prontuario, item.profissional, item.situacao,
           <ClinicalRecordLink path={medicalPaths.record} id={item.atendimentoId}>Ver atendimento</ClinicalRecordLink>,
         ] }))}
         emptyTitle="Nenhum atendimento encontrado" description="Os atendimentos registrados serão exibidos aqui." />

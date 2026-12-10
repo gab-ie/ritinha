@@ -308,13 +308,11 @@ O modelo do CadSUS prioriza CPF, mantém CNS como secundário e inclui DNV quand
 
 As rotas usam as permissões já existentes de cadastro da recepção. Escritas exigem origem e CSRF e revalidam o responsável e a sessão dentro da transação. Campo fora da lista resulta em `400`, formato ou combinação inválida em `422` e conflito de CPF/CNS em `409`. A autorização conserva `401` e `403`. A auditoria registra apenas UUIDs, operação, horário e nomes de campos. A aplicação tem inserção restrita na auditoria e atualização somente das colunas cadastrais e de `updated_at`. Consultas com dados de identificação usam `Cache-Control: no-store`. Em futura implantação, proxies e telemetria precisam omitir os parâmetros de busca, que podem conter identificadores.
 
-### Próxima fase assistencial
-
 ### Registro de chegada e cancelamento
 
 A migration `20261208030000-create-attendances.js` cria `attendances` e `attendance_events`. O atendimento tem UUID próprio e mantém as referências ao paciente e aos responsáveis com chaves estrangeiras restritivas. Chegada, criação e estado inicial `aguardando_triagem` usam valores definidos pelo PostgreSQL. O índice único parcial impede mais de um atendimento nos quatro estados ativos por paciente. Atendimentos finalizados e cancelados ficam no histórico e liberam um novo registro de chegada.
 
-Nesta entrega, a única mudança permitida é de `aguardando_triagem` para `cancelado`. Os motivos disponíveis são `desistencia` e `registro_indevido`. O uso de categorias evita coletar texto potencialmente clínico. Repetir um cancelamento válido responde com o registro original e preserva o motivo, o horário, o responsável e a auditoria. O ciclo clínico futuro continua **Aguardando triagem → Em triagem → Aguardando consulta → Em consulta → Finalizado**. Suas transições precisarão atualizar explicitamente as restrições de transição e de eventos. Reabertura e cancelamento após início da triagem ficam fora desta edição.
+A Recepção pode cancelar somente de `aguardando_triagem` para `cancelado`. Os motivos disponíveis são `desistencia` e `registro_indevido`. O uso de categorias evita coletar texto potencialmente clínico. Repetir um cancelamento válido responde com o registro original e preserva o motivo, o horário, o responsável e a auditoria. A Enfermagem pode avançar o atendimento de `aguardando_triagem` até `aguardando_consulta` por meio da ficha de triagem.
 
 | Endpoint | Permissão da Recepção | Entrada e resultado |
 | --- | --- | --- |
@@ -331,6 +329,68 @@ O dia operacional é o intervalo entre a meia-noite de `America/Sao_Paulo`, incl
 `movement` apresenta até dez chegadas do dia, ordenadas por horário de chegada e UUID decrescentes. Inclui o estado atual e os nomes e prontuário do paciente. `recentUpdates` apresenta até oito chegadas ou cancelamentos persistidos, inclusive de dias anteriores, em ordem decrescente de horário e UUID. A projeção contém tipo, horário, UUID do atendimento e nome de exibição do paciente. Os horários existentes em `attendances` alimentam a projeção com os privilégios atuais. A auditoria continua privada. Os totais e as duas listas são calculados em uma única leitura. Para o histórico de um cadastro, use `GET /api/attendances?patientId=<UUID>&page=1&limit=10`.
 
 Pessoas com identidade ou nascimento desconhecidos exigem um fluxo provisório próprio, ainda pendente de aprovação. A proposta é um identificador interno temporário, dados desconhecidos nulos, registro da origem das informações e vinculação posterior por revisão humana com histórico. A revisão deve definir quem autoriza o vínculo e como preservar os registros assistenciais. Este cadastro regular não representa o fluxo provisório nem substitui procedimentos de acolhimento.
+
+## Ficha clínica de triagem — Entrega 5.2
+
+### Fundamentação e escopo
+
+- **Referências assistenciais.** A escuta inicial do e-SUS APS orientou a separação entre motivo do atendimento, relato e medições, e serviu de referência para uma ficha por atendimento e para a preservação da ficha concluída. As orientações do e-SUS APS pertencem ao contexto da atenção primária. [Manual de Atendimentos do PEC, § 5.2](https://sisaps.saude.gov.br/sistemas/esusaps/docs/manual/PEC/PEC_05_atendimentos/) · [Guia de preenchimento da Atenção Primária](https://sisaps.saude.gov.br/sistemas/esusaps/docs/guias-preenchimento%20Atual/equipeaps/)
+- **Autoria e documentação.** A Resolução Cofen nº 736/2024 fundamenta o registro formal e a distinção entre dados subjetivos e objetivos. A Resolução Cofen nº 661/2021 reserva a classificação de risco ao enfermeiro, com capacitação específica para o protocolo adotado pela instituição. O perfil `enfermagem` representa esse papel no ambiente acadêmico. A verificação de habilitação e capacitação para uso assistencial depende da instituição. [Cofen nº 736/2024, arts. 4º e 8º](https://www.cofen.gov.br/resolucao-cofen-no-736-de-17-de-janeiro-de-2024/) · [Cofen nº 661/2021, art. 1º](https://cofen.gov.br/resolucao-cofen-no-661-2021/)
+- **Escopo acadêmico.** O Rita registra a categoria escolhida pelo profissional e, opcionalmente, a identificação do protocolo que ele declarou. As cinco categorias seguem o vocabulário público do GBCR como referência de apresentação. A classificação fica fora da fila. A implementação carece de homologação, certificação e validação clínica. Protocolo, versão, vocabulário institucional, capacitação e fluxo assistencial de emergência exigem decisão local. [GBCR](https://www.gbcr.org.br/) · [Homologação de softwares](https://www.gbcr.org.br/homologacao-de-softwares/)
+- **Decisões técnicas e acadêmicas.** A precisão, os tamanhos de campo, os quatro estados informacionais de alergias e o mínimo documental de conclusão são escolhas desta entrega. Nenhuma medição é obrigatória para finalizar. A faixa de 0 a 100 da saturação representa a unidade percentual.
+
+### Campos da ficha
+
+A oitava migration, `20261210000000-add-triage-records.js`, estende `triages`. As fichas anteriores começam na versão `0` com campos clínicos e de conclusão nulos. Paciente, chegada e situação vêm dos vínculos existentes. O modelo mapeia as chaves JSON em camelCase para as colunas equivalentes em snake_case.
+
+| Chaves da API | PostgreSQL | JSON e unidade |
+| --- | --- | --- |
+| `chiefComplaint` | `VARCHAR(500)` | Texto |
+| `narrative`, `relevantHistory`, `observations` | `VARCHAR(2000)` cada | Texto |
+| `symptomOnset`, `symptomDuration` | `VARCHAR(160)` cada | Texto declarado, inclusive quando a estimativa é imprecisa |
+| `allergyStatus` | `VARCHAR(20)` com `CHECK` | `null` significa informação não registrada. Aceita `desconhecida`, `ausencia_relatada`, `presenca_relatada`. |
+| `allergyDetails` | `VARCHAR(1000)` | Texto opcional para `presenca_relatada`. A existência de um relato pode ser registrada mesmo quando os detalhes são desconhecidos. |
+| `systolicBp`, `diastolicBp` | `SMALLINT` cada | Inteiro de 0 a 32.767, mmHg |
+| `heartRate`, `respiratoryRate`, `capillaryGlucose` | `SMALLINT` cada | Inteiro de 0 a 32.767. As unidades são bpm, irpm e mg/dL, respectivamente. |
+| `temperatureC` | `NUMERIC(4,1)` | String decimal com sinal opcional, °C |
+| `oxygenSaturationPct` | `NUMERIC(4,1)` | String decimal de 0 a 100, % |
+| `weightKg`, `heightM` | `NUMERIC(6,2)`, `NUMERIC(5,3)` | Strings decimais não negativas, kg e m, respectivamente |
+| `measurementNotes`, `riskNotes` | `VARCHAR(1000)` cada | Texto |
+| `riskClassification` | `VARCHAR(120)` | `vermelho` (Emergência), `laranja` (Muito urgente), `amarelo` (Urgente), `verde` (Pouco urgente), `azul` (Não urgente) ou `null` |
+| `riskProtocol` | `VARCHAR(160)` | Identificação declarada, em linha única. Requer `riskClassification`. |
+| `destination` | `VARCHAR(20)` com `CHECK` | `sala_espera` para consulta ou `emergencia` para registro em rascunho |
+| `version` | `INTEGER NOT NULL DEFAULT 0` | Número inteiro controlado pelo servidor |
+| `riskClassifiedBy`, `finalizedBy` | `UUID` com FK restritiva | UUID do autor, gerado de acordo com a operação autorizada |
+| `riskClassifiedAt`, `finalizedAt` | `TIMESTAMPTZ` | ISO 8601 gerado pelo PostgreSQL |
+
+Todos os campos clínicos admitem `null` no rascunho. Campos omitidos em `PATCH` mantêm o valor armazenado e `null` limpa deliberadamente um campo. Textos são aparados e normalizados em NFC. O backend rejeita texto vazio, caracteres de controle incompatíveis, tipos incorretos, campos extras e decimais com precisão excedente. A API usa ponto decimal e completa a escala fixa da coluna sem converter o valor para ponto flutuante. A interface aceita vírgula, exibe unidades no formulário e ao lado do valor em leitura e distingue `Não registrado` de zero.
+
+A coluna de classificação da oitava migration comporta os códigos, portanto a padronização é validada pela API sem alteração de esquema. A consulta devolve descrições legadas fora do catálogo como foram registradas, inclusive em fichas concluídas. Uma edição que omite a classificação conserva a descrição anterior. Em um rascunho legado, o autor pode substituí-la ou limpá-la explicitamente. A finalização de uma ficha em andamento exige uma categoria canônica. O seletor começa vazio quando não há categoria padronizada e exibe o rótulo textual junto da cor.
+
+### Contratos, concorrência e auditoria
+
+| Endpoint | Operação |
+| --- | --- |
+| `GET /api/triages/queue`, `POST /api/triages`, `GET /api/triages/:id` | Fila, início e projeção resumida da Entrega 5.1. |
+| `GET /api/triages/:id/clinical` | Consulta pelo autor. Retorna projeção resumida, `version`, `clinical`, autoria e horários da classificação e conclusão. Aceita fichas em andamento ou concluídas. |
+| `PATCH /api/triages/:id` | JSON com `version` e campos clínicos alterados. Retorna `200` com a ficha clínica. Alterações efetivas incrementam a versão e atualizam `updated_at`. |
+| `POST /api/triages/:id/finalize` | JSON somente com `version`. Requer queixa principal, classificação registrada pelo profissional e destino `sala_espera` previamente salvos. Retorna `200` com a ficha concluída e o atendimento em `aguardando_consulta`. |
+
+As novas rotas reutilizam as permissões de identificação, consulta, edição, finalização e classificação. A leitura clínica e as escritas verificam conta ativa, sessão e papel sob bloqueio. As escritas exigem origem, CSRF e JSON de até 96 KiB e bloqueiam conta, sessão, atendimento e ficha nessa ordem. A comparação de versão ocorre após o bloqueio. A autoria da classificação é atualizada ao registrar ou alterar a classificação ou o protocolo declarado.
+
+Os erros distinguem formato ou campo desconhecido em `400`, sessão inválida em `401`, falta de permissão ou autoria em `403`, ficha inexistente em `404`, campo inválido ou conclusão documentalmente incompleta em `422`, e conflito de versão ou ficha fora de andamento em `409`. Emergência retorna `422 TRIAGE_DESTINATION_UNSUPPORTED` ao finalizar. A primeira conclusão é atômica com a transição e a auditoria. Repetições devolvem conflito. O banco impede alteração de ficha concluída e a conta técnica carece de privilégio de exclusão.
+
+Os eventos de início permanecem em `attendance_events`. `triage_events` registra edição efetiva e conclusão com UUIDs vinculados de ficha e atendimento, ator, nomes físicos das colunas alteradas, tipo, horário e transição quando aplicável. A conta técnica tem inserção em colunas específicas dessa auditoria. A reversão mantém as fichas iniciadas e recusa retirar colunas clínicas quando houver alterações ou histórico.
+
+A Recepção consulta somente a situação administrativa. O indicador **Em andamento agora** inclui tanto `em_triagem` quanto `aguardando_consulta`, enquanto a movimentação mostra a mudança de etapa. A fila e o indicador de andamento da Enfermagem deixam de contar a ficha concluída. Ao voltar à aba, a ficha faz nova leitura após confirmar a sessão. Conflitos bloqueiam gravações e permitem carregar explicitamente a ficha atual. Rascunhos locais ficam em memória.
+
+### Validação e limites
+
+Em `rita_test`, registre uma chegada sintética e inicie a ficha pela Enfermagem. Salve um rascunho parcial, reabra a ficha e confira os dados. Abra a mesma ficha em duas sessões do autor, salve em uma e confira que a outra acusa conflito sem sobrescrever o rascunho. Salve queixa, classificação e destino de consulta, confirme a conclusão e confira a ficha em leitura, a remoção da fila ativa e o novo estado na Recepção.
+
+O teste `tests/integration/attendance-resume.browser.js` roda com `node` após build do frontend, com `RITA_CHROME_PATH` apontando para o Chrome e `RITA_BROWSER_DIST` opcional para escolher o diretório do build. Ele cria um esquema descartável em `rita_test` e verifica a atualização da Recepção e o ciclo da ficha clínica.
+
+Categoria e destino são escolhas independentes. O bloqueio operacional recusa a conclusão se a categoria for Vermelho ou se o destino informado for Emergência, com `422 TRIAGE_DESTINATION_UNSUPPORTED`. A ficha em andamento conserva os dois valores declarados. Os nomes das categorias seguem a tabela 1 da nota técnica. Para um futuro fluxo de emergência, a instituição deve definir o destino próprio, as permissões e as equipes que recebem o encaminhamento. [Nota Técnica GBCR nº 02/2026, tabela 1](https://www.gbcr.org.br/wp-content/uploads/2026/12/GBCR_NotaTecnica_TemposAssistenciais-02-2026.pdf#page=2)
 
 ## Dependências
 

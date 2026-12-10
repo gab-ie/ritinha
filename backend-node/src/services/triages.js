@@ -1,11 +1,15 @@
 const { QueryTypes } = require('sequelize');
+const { hasPermission } = require('../config/permissions');
 const { accountTransaction } = require('./accounts');
 const { AttendanceError, acceptFields, attendanceNotFound, attendanceSearch, authorizeActor,
     identifier, pagination, uuid } = require('./attendances');
+const { clinicalFields, riskFields, choices, columnName, validateVersion, clinicalChanges,
+    validateClinicalRelations } = require('./triage-fields');
 
 const permissions = {
     identification: 'pacientes.identificacao.consultar', queue: 'triagens.fila.consultar',
-    read: 'triagens.registro.consultar', create: 'triagens.registro.criar'
+    read: 'triagens.registro.consultar', create: 'triagens.registro.criar',
+    update: 'triagens.registro.atualizar', finalize: 'triagens.registro.finalizar', classify: 'triagens.risco.classificar'
 };
 const startPermissions = [permissions.identification, permissions.read, permissions.create];
 const strictFields = (input, fields) => acceptFields(input, fields, 'TRIAGE_FIELDS_NOT_ALLOWED');
@@ -44,12 +48,28 @@ async function listQueue(Triage, actor, input) {
     return { page, limit, ...result };
 }
 
-async function getTriage(Triage, id, actor, transaction) {
+function validateTriageId(id) {
     if (typeof id !== 'string' || !uuid.test(id)) {
         throw new AttendanceError(400, 'INVALID_TRIAGE_ID', 'Identificador de triagem inválido.');
     }
+}
+
+function triageNotFound() {
+    return new AttendanceError(404, 'TRIAGE_NOT_FOUND', 'Triagem não encontrada.');
+}
+
+function triageAccessDenied() {
+    return new AttendanceError(403, 'TRIAGE_ACCESS_DENIED', 'A ficha está restrita ao profissional responsável.');
+}
+
+const detailFields = ['version', 'riskClassifiedBy', 'riskClassifiedAt', 'finalizedBy', 'finalizedAt'];
+
+async function getTriage(Triage, id, actor, transaction, clinical = false) {
+    validateTriageId(id);
     const row = await Triage.findOne({
-        where: { id, startedBy: actor }, attributes: ['id', 'startedAt'], transaction, raw: true, nest: true,
+        where: { id, startedBy: actor },
+        attributes: clinical ? ['id', 'startedAt', ...detailFields, ...clinicalFields] : ['id', 'startedAt'],
+        transaction, raw: true, nest: true,
         include: [
             { association: 'professional', required: true, attributes: ['full_name'] },
             { association: 'attendance', required: true, attributes: ['id', 'status', 'arrivedAt'], include: [
@@ -60,13 +80,17 @@ async function getTriage(Triage, id, actor, transaction) {
     if (row) {
         const { id: attendanceId, arrivedAt, status, patient } = row.attendance;
         const { recordNumber, fullName, socialName, birthDate } = patient;
-        return { id: row.id, startedAt: row.startedAt, professionalName: row.professional.full_name,
+        const summary = { id: row.id, startedAt: row.startedAt, professionalName: row.professional.full_name,
             attendance: { id: attendanceId, arrivedAt, status, patient: { recordNumber, fullName, socialName, birthDate } } };
+        if (!clinical) return summary;
+        return { ...summary, version: row.version, finalizedAt: row.finalizedAt, finalizedBy: row.finalizedBy,
+            riskClassifiedAt: row.riskClassifiedAt, riskClassifiedBy: row.riskClassifiedBy,
+            clinical: Object.fromEntries(clinicalFields.map(field => [field, row[field]])) };
     }
     if (await Triage.findByPk(id, { attributes: ['id'], transaction })) {
-        throw new AttendanceError(403, 'TRIAGE_ACCESS_DENIED', 'A ficha está restrita ao profissional responsável.');
+        throw triageAccessDenied();
     }
-    throw new AttendanceError(404, 'TRIAGE_NOT_FOUND', 'Triagem não encontrada.');
+    throw triageNotFound();
 }
 
 async function startTriage({ User, Attendance, Triage }, auth, input) {
@@ -104,4 +128,80 @@ async function startTriage({ User, Attendance, Triage }, auth, input) {
     });
 }
 
-module.exports = { permissions, strictFields, listQueue, getTriage, startTriage };
+async function readClinicalTriage({ User, Triage }, auth, id) {
+    validateTriageId(id);
+    const actorId = auth.user.id;
+    return accountTransaction(User, [actorId], ['id', 'role', 'is_active'], async ([actor], transaction) => {
+        await authorizeActor(actor, auth, transaction, [permissions.identification, permissions.read]);
+        return getTriage(Triage, id, actorId, transaction, true);
+    });
+}
+
+async function writeTriage({ User, Attendance, Triage }, auth, id, body, finalize = false) {
+    validateTriageId(id);
+    const version = validateVersion(body, !finalize);
+    const input = finalize ? {} : clinicalChanges(body);
+    const actorId = auth.user.id;
+    const db = Triage.sequelize;
+    const ns = db.getQueryInterface().quoteIdentifier(Triage.getTableName().schema);
+    return accountTransaction(User, [actorId], ['id', 'role', 'is_active'], async ([actor], transaction) => {
+        await authorizeActor(actor, auth, transaction, [permissions.identification, permissions.read,
+            finalize ? permissions.finalize : permissions.update]);
+        if (riskFields.some(field => Object.hasOwn(input, field)) && !hasPermission(actor.role, permissions.classify)) {
+            throw new AttendanceError(403, 'PERMISSION_DENIED', 'Você não tem permissão para registrar a classificação.');
+        }
+        const link = await Triage.findByPk(id, { attributes: ['attendanceId', 'startedBy'], transaction });
+        if (!link) throw triageNotFound();
+        if (link.startedBy !== actorId) throw triageAccessDenied();
+
+        const attendance = await Attendance.findByPk(link.attendanceId, { attributes: ['id', 'status'],
+            lock: transaction.LOCK.UPDATE, transaction });
+        const current = await Triage.findByPk(id, { attributes: ['version', 'finalizedAt', ...clinicalFields],
+            lock: transaction.LOCK.UPDATE, raw: true, transaction });
+        if (!await auth.sessions.find(auth.secret, transaction)) {
+            throw new AttendanceError(401, 'SESSION_REQUIRED', 'Autentique-se novamente para continuar.');
+        }
+        if (current.finalizedAt || attendance.status !== 'em_triagem') {
+            throw new AttendanceError(409, 'TRIAGE_NOT_ACTIVE', 'Esta triagem já foi concluída ou deixou de estar em andamento.');
+        }
+        if (current.version !== version) {
+            throw new AttendanceError(409, 'TRIAGE_VERSION_CONFLICT', 'A ficha foi atualizada em outra sessão. Consulte a versão atual.');
+        }
+
+        const changed = Object.keys(input).filter(field => input[field] !== current[field]);
+        if (finalize) {
+            if (current.destination === 'emergencia' || current.riskClassification === 'vermelho') {
+                throw new AttendanceError(422, 'TRIAGE_DESTINATION_UNSUPPORTED',
+                    'O fluxo operacional de emergência não está contemplado. O registro pode ser mantido como rascunho.');
+            }
+            if (!current.chiefComplaint || !current.riskClassification || current.destination !== 'sala_espera') {
+                throw new AttendanceError(422, 'TRIAGE_FINALIZATION_INCOMPLETE', 'Salve a queixa principal, a classificação e o destino para consulta.');
+            }
+            if (!choices.riskClassification.includes(current.riskClassification)) {
+                throw new AttendanceError(422, 'TRIAGE_LEGACY_RISK_CLASSIFICATION',
+                    'Revise a classificação anterior e salve uma categoria da lista antes de concluir.');
+            }
+            await db.query(`UPDATE ${ns}.triages SET finalized_by = $actor WHERE id = $id`, { bind: { id, actor: actorId }, transaction });
+            await db.query(`UPDATE ${ns}.attendances SET status = 'aguardando_consulta', updated_at = statement_timestamp()
+                WHERE id = $attendance`, { bind: { attendance: attendance.id }, transaction });
+        } else if (changed.length) {
+            validateClinicalRelations({ ...current, ...input });
+            const assignments = changed.map(field => columnName(field) + ' = $' + field);
+            await db.query(`UPDATE ${ns}.triages SET ${assignments.join(', ')} WHERE id = $id`,
+                { bind: { id, ...input }, transaction });
+        }
+
+        if (finalize || changed.length) {
+            await db.query(`INSERT INTO ${ns}.triage_events
+                (triage_id, attendance_id, actor_id, operation, changed_fields, previous_status, next_status)
+                VALUES ($id, $attendance, $actor, $operation, $fields::text[], $previous, $next)`, {
+                bind: { id, attendance: attendance.id, actor: actorId, operation: finalize ? 'triage_finalized' : 'triage_updated',
+                    fields: finalize ? ['finalized_by', 'finalized_at'] : changed.map(columnName),
+                    previous: finalize ? 'em_triagem' : null, next: finalize ? 'aguardando_consulta' : null }, transaction
+            });
+        }
+        return getTriage(Triage, id, actorId, transaction, true);
+    });
+}
+
+module.exports = { permissions, strictFields, listQueue, getTriage, startTriage, readClinicalTriage, writeTriage };
