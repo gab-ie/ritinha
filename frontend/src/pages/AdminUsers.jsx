@@ -6,28 +6,9 @@ import { Button, Card, Field, FormGrid } from '../components/UI';
 import { accountStatuses, optionLabel, profiles, states } from '../config/administration';
 import { adminListPaths, adminRecordPaths } from '../config/navigation';
 import { AdminList } from './Admin';
+import { useApiRead } from './useAttendanceRead';
 
 const operationalProfiles = profiles.filter(({ value }) => value !== 'admin');
-
-function useUsersRead(path) {
-  const { requestUsers } = useAuth();
-  const [result, setResult] = useState(null);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    requestUsers(path, { signal: abort.signal }).then(
-      (data) => { if (!abort.signal.aborted) setResult({ path, attempt, data }); },
-      (error) => { if (!abort.signal.aborted) setResult({ path, attempt, error }); },
-    );
-    return () => abort.abort();
-  }, [attempt, path, requestUsers]);
-
-  return {
-    result: result?.path === path && result.attempt === attempt ? result : null,
-    retry: () => setAttempt(value => value + 1),
-  };
-}
 
 function userError(error, saving = false) {
   if (error.status === 403) return 'A operação foi recusada. Confira seu acesso e tente novamente.';
@@ -48,9 +29,10 @@ function ReadStatus({ result, retry }) {
 }
 
 export function UserList() {
+  const { requestUsers } = useAuth();
   const [filters, setFilters] = useState({ q: '', role: '', status: '', page: 1 });
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''));
-  const { result, retry } = useUsersRead('?' + query);
+  const { result, retry } = useApiRead(requestUsers, '?' + query, { refreshOnResume: true });
   const data = result?.data;
   const lastPage = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
 
@@ -215,9 +197,10 @@ function UserEditor({ initialUser, created }) {
 }
 
 function EditUser() {
+  const { requestUsers } = useAuth();
   const { userId } = useParams();
   const { state } = useLocation();
-  const { result, retry } = useUsersRead('/' + encodeURIComponent(userId));
+  const { result, retry } = useApiRead(requestUsers, '/' + encodeURIComponent(userId));
   if (result?.data) return <UserEditor key={userId} initialUser={result.data} created={state?.created} />;
   if (result?.error?.status === 404) return <AdminUnavailable title="Editar usuário" recordName="Usuário" back={adminListPaths.usuarios} />;
   return <>

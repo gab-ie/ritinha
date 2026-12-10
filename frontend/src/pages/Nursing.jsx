@@ -16,7 +16,7 @@ const overviewStats = [['awaiting', 'Pacientes aguardando triagem'], ['inTriage'
 
 export function NursingOverview() {
   const { state, requestTriages } = useAuth();
-  const { result, retry } = useApiRead(requestTriages, '/queue?limit=1');
+  const { result, retry } = useApiRead(requestTriages, '/queue?limit=1', { refreshOnResume: true });
   return <>
     <ClinicalHeading title="Visão Geral" role="Enfermeiro(a)" professional={state.user.name} />
     <ClinicalSection title="Atividades da Enfermagem" description="Atendimentos ativos no setor."
@@ -53,7 +53,7 @@ export function TriageForm({ readOnly = false }) {
 
 function TriageRecord({ id, back, backLabel }) {
   const { requestTriages } = useAuth();
-  const { result, retry } = useApiRead(requestTriages, '/' + encodeURIComponent(id));
+  const { result, retry } = useApiRead(requestTriages, '/' + encodeURIComponent(id), { refreshOnResume: true });
   const record = result?.data;
   const heading = <ClinicalHeading title="Ficha de Triagem"
     action={<Button to={back} icon="arrow-left" variant="outline">{backLabel}</Button>} />;

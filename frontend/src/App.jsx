@@ -1,5 +1,5 @@
-﻿import { useEffect, useRef } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { Layout } from './components/Layout';
 import { Button, Card, PageHead } from './components/UI';
 import { routes } from './config/routes';
@@ -23,20 +23,25 @@ function NotFound() {
 function AppRoute({ definition }) {
   const { state } = useAuth();
   const { path, profile, render, activePath, topbarTitle } = definition;
-  if (state.status === 'unauthenticated') return profile ? <Navigate to="/" replace /> : render();
-  if (state.status !== 'authenticated') return <AuthStatus />;
-  if (!profile) return <Navigate to={sectors[state.user.role].start} replace />;
-  if (state.user.role !== profile) return <AuthStatus denied />;
+  const { pathname } = useLocation();
+  const [openedPath, setOpenedPath] = useState(null);
+  const locked = state.status !== 'authenticated';
+  const allowed = Boolean(profile && state.user?.role === profile);
+  if (!locked && allowed && openedPath !== pathname) setOpenedPath(pathname);
 
-  return <Layout
-    key={profile}
-    sector={profile}
-    items={routes.filter(route => route.profile === profile && route.menu)}
-    activePath={activePath ?? path}
-    topbarTitle={topbarTitle}
-  >
-    {render()}
-  </Layout>;
+  if (state.status === 'unauthenticated') return profile ? <Navigate to="/" replace /> : render();
+  if (!profile) return locked ? <AuthStatus /> : <Navigate to={sectors[state.user.role].start} replace />;
+  if (!allowed || (locked && openedPath !== pathname)) return <AuthStatus denied={!locked} />;
+
+  return <>
+    {locked && <AuthStatus />}
+    <div key={state.sessionKey} hidden={locked} inert={locked}>
+      <Layout sector={profile} items={routes.filter(route => route.profile === profile && route.menu)}
+        activePath={activePath ?? path} topbarTitle={topbarTitle}>
+        {render()}
+      </Layout>
+    </div>
+  </>;
 }
 
 export default function App() {

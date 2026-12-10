@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 import { authApi } from '../src/auth/api.js';
 import { createSessionController } from '../src/auth/session-controller.js';
@@ -8,7 +9,7 @@ function fixture() {
   let pendingLogout = false;
   const iso = (ms) => new Date(ms).toISOString();
   const response = (expires = 180_000, absolute = 600_000, warning = 120_000) => ({
-    user: { full_name: 'Pessoa sintética', role: 'recepcao', is_active: true },
+    user: { id: '6808aa50-6843-44e4-8b93-d0805a81c1e4', full_name: 'Pessoa sintética', role: 'recepcao', is_active: true },
     session: { expiresAt: iso(expires), absoluteExpiresAt: iso(absolute), warningAt: iso(warning), serverTime: iso(now) },
     csrfToken: 'a'.repeat(43),
   });
@@ -333,7 +334,8 @@ test('fila e ficha usam leituras canceláveis sem renovar sessão e início envi
   await controller.requestTriages('/triagem-sintetica');
   const body = { attendanceId: 'atendimento-sintetico' };
   assert.deepEqual(await controller.requestTriages('', { method: 'POST', body }), { id: 'triagem-sintetica' });
-  const [, read, detail, write] = fetch.mock.calls.map(call => call.arguments);
+  const [read, detail, write] = fetch.mock.calls.map(call => call.arguments);
+  assert.equal(fetch.mock.callCount(), 3);
   assert.equal(read[0], '/api/triages' + query);
   assert.equal(detail[0], '/api/triages/triagem-sintetica');
   for (const [, options] of [read, detail]) {
@@ -346,4 +348,140 @@ test('fila e ficha usam leituras canceláveis sem renovar sessão e início envi
   assert.equal(activity.mock.callCount(), 0);
   await assert.rejects(controller.requestTriages('/revogada'), { status: 401, code: 'SESSION_REQUIRED' });
   assert.equal(snapshot(controller).status, 'unauthenticated');
+});
+
+test('revalidação lenta e indisponibilidade mantêm a mesma árvore bloqueada até a confirmação', async () => {
+  const { api, controller, response } = fixture();
+  await controller.check();
+  const { sessionKey, readRevision } = snapshot(controller);
+  const late = Promise.withResolvers();
+  const payload = Promise.withResolvers();
+  let completed = false;
+  api.patients = () => payload.promise;
+  const pending = controller.requestPatients('/paciente').then(value => {
+    completed = true;
+    return value;
+  });
+  api.session = () => late.promise;
+  api.activity = () => assert.fail('A leitura de sessão não deve renovar.');
+  controller.suspend();
+  const checking = controller.resume();
+  assert.equal(snapshot(controller).sessionKey, sessionKey);
+  assert.equal(snapshot(controller).status, 'checking');
+  await assert.rejects(controller.requestPatients('', { method: 'POST' }), { status: 503 });
+  payload.resolve({ id: 'paciente-sintetico' });
+  late.reject(failure(503));
+  await checking;
+  assert.equal(snapshot(controller).status, 'unavailable');
+  assert.equal(snapshot(controller).sessionKey, sessionKey);
+  assert.equal(snapshot(controller).readRevision, readRevision);
+  assert.equal(completed, false);
+
+  api.session = async () => response();
+  await controller.check();
+  assert.equal(snapshot(controller).status, 'authenticated');
+  assert.equal(snapshot(controller).sessionKey, sessionKey);
+  assert.equal(snapshot(controller).readRevision, readRevision + 1);
+  assert.deepEqual(await pending, { id: 'paciente-sintetico' });
+});
+
+test('indisponibilidade preserva o prazo original e expiração descarta dados mesmo sem voltar à aba', async () => {
+  const { api, controller, advance } = fixture();
+  await controller.check();
+  api.session = async () => { throw failure(503); };
+  advance(10_000);
+  await controller.check();
+  assert.equal(snapshot(controller).status, 'unavailable');
+  assert.equal(snapshot(controller).timing.nextCheck, 170_000);
+  controller.suspend();
+  advance(170_000);
+  controller.tick();
+  assert.equal(snapshot(controller).sessionKey, undefined);
+  assert.equal(snapshot(controller).status, 'unauthenticated');
+});
+
+test('logout, expiração e revogação durante a checagem descartam respostas protegidas tardias', async () => {
+  for (const reason of ['logout', 'expiry', 'revocation']) {
+    const { api, controller, response, advance } = fixture();
+    await controller.check();
+    const apiResponse = Promise.withResolvers();
+    const sessionResponse = Promise.withResolvers();
+    api.users = () => apiResponse.promise;
+    const pending = assert.rejects(controller.requestUsers('/protegido'), { name: 'AbortError' });
+    let checkSignal;
+    api.session = signal => { checkSignal = signal; return sessionResponse.promise; };
+    controller.suspend();
+    const checking = controller.resume();
+    if (reason === 'logout') {
+      await controller.logout();
+      assert.equal(checkSignal.aborted, true);
+    } else if (reason === 'expiry') {
+      advance(180_000);
+      controller.tick();
+      assert.equal(checkSignal.aborted, true);
+    }
+    if (reason === 'revocation') sessionResponse.reject(failure(401));
+    else sessionResponse.resolve(response(300_000));
+    await checking;
+    apiResponse.resolve({ fullName: 'Rascunho da sessão anterior' });
+    await pending;
+    assert.equal(snapshot(controller).status, 'unauthenticated');
+    assert.equal(snapshot(controller).sessionKey, undefined);
+  }
+});
+
+test('mudanças de perfil, identidade ou sessão geram uma nova árvore e invalidam respostas antigas', async () => {
+  for (const change of ['role', 'identity', 'session']) {
+    const { api, controller, response } = fixture();
+    await controller.check();
+    const { sessionKey } = snapshot(controller);
+    const late = Promise.withResolvers();
+    api.patients = () => late.promise;
+    const pending = assert.rejects(controller.requestPatients('/registro'), { name: 'AbortError' });
+    const next = response();
+    if (change === 'role') next.user.role = 'enfermagem';
+    if (change === 'identity') next.user.id = '44db9d1d-e9ef-4b01-91d4-03dee5a83100';
+    if (change === 'session') next.csrfToken = 'b'.repeat(43);
+    controller.suspend();
+    api.session = async () => next;
+    await controller.resume();
+    late.resolve({ fullName: 'Dados da sessão anterior' });
+    await pending;
+    assert.equal(snapshot(controller).status, 'authenticated');
+    assert.notEqual(snapshot(controller).sessionKey, sessionKey);
+  }
+});
+
+test('voltar da aba exige nova checagem mesmo com uma renovação antiga em trânsito', async () => {
+  const { api, controller, response, advance } = fixture();
+  await controller.check();
+  const renewal = Promise.withResolvers();
+  let renewSignal;
+  api.activity = (_, signal) => { renewSignal = signal; return renewal.promise; };
+  const renewing = controller.renew();
+  controller.suspend();
+  assert.ok(renewSignal.aborted);
+  advance(120_000);
+  await controller.resume();
+  assert.equal(snapshot(controller).status, 'authenticated');
+  assert.ok(snapshot(controller).timing.warning);
+  renewal.resolve(response(300_000, 600_000, 240_000));
+  await renewing;
+  assert.ok(snapshot(controller).timing.warning);
+});
+
+test('recusa da permissão do perfil descarta a área protegida e revalida antes de remontá-la', async () => {
+  const { api, controller, response } = fixture();
+  await controller.check();
+  const { sessionKey } = snapshot(controller);
+  const access = Promise.withResolvers();
+  api.session = () => access.promise;
+  api.users = async () => { throw Object.assign(failure(403), { code: 'PERMISSION_DENIED' }); };
+  await assert.rejects(controller.requestUsers('/registro'), { status: 403 });
+  assert.equal(snapshot(controller).status, 'checking');
+  assert.equal(snapshot(controller).sessionKey, undefined);
+  access.resolve(response());
+  await setImmediate();
+  assert.equal(snapshot(controller).status, 'authenticated');
+  assert.notEqual(snapshot(controller).sessionKey, sessionKey);
 });

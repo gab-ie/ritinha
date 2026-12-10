@@ -9,8 +9,8 @@ export function AuthStatus({ denied = false }) {
   const isError = denied || state.status === 'unavailable';
 
   useEffect(() => {
-    if (isError) heading.current?.focus();
-  }, [isError]);
+    if (isError || state.sessionKey !== undefined) heading.current?.focus();
+  }, [isError, state.sessionKey]);
 
   const title = denied ? 'Acesso não autorizado'
     : state.status === 'unavailable' ? 'Sessão indisponível'
@@ -27,10 +27,15 @@ export function AuthStatus({ denied = false }) {
         </div>
       </> : state.status === 'unavailable' ? <>
         <p role="alert">{state.message}</p>
-        <Button onClick={state.retry === 'logout' ? logout : check}>
-          {state.retry === 'logout' ? 'Tentar sair novamente' : 'Verificar sessão'}
-        </Button>
+        <div className="session-notice-actions">
+          <Button onClick={state.retry === 'logout' ? logout : check}>
+            {state.retry === 'logout' ? 'Tentar sair novamente' : 'Verificar sessão'}
+          </Button>
+          {state.sessionKey !== undefined && <Button variant="outline" onClick={logout}>Sair</Button>}
+        </div>
       </> : <p role="status">Aguarde a confirmação da API.</p>}
+      {state.status === 'checking' && state.sessionKey !== undefined &&
+        <Button variant="outline" onClick={logout}>Sair</Button>}
     </Card>
   </main>;
 }

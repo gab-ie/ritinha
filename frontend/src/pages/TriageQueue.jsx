@@ -21,7 +21,7 @@ export function TriageQueue() {
   const { requestTriages, state } = useAuth();
   const navigate = useNavigate();
   const [filters, setFilters] = useState({ q: '', page: 1 });
-  const { result, retry } = useApiRead(requestTriages, '/queue?' + new URLSearchParams(filters));
+  const { result, retry } = useApiRead(requestTriages, '/queue?' + new URLSearchParams(filters), { refreshOnResume: true });
   const [starting, setStarting] = useState(null);
   const [message, setMessage] = useState('');
   const pending = useRef(null);

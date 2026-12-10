@@ -7,7 +7,7 @@ import { AttendanceList, AttendancePagination, AttendanceReadStatus } from '../c
 import { states } from '../config/administration';
 import { receptionPaths } from '../config/navigation';
 import { birthDateError, displayBirthDate, formatPatientField, parseBirthDate, patientPayload } from './patient-fields';
-import { useAttendanceRead } from './useAttendanceRead';
+import { useApiRead, useAttendanceRead } from './useAttendanceRead';
 
 const sexOptions = [
   { value: 'feminino', label: 'Feminino' },
@@ -49,22 +49,6 @@ function patientError(error, saving = false) {
     : 'Falha de comunicação ao consultar pacientes.';
 }
 
-function usePatientRead(path) {
-  const { requestPatients } = useAuth();
-  const [result, setResult] = useState(null);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const abort = new AbortController();
-    requestPatients(path, { signal: abort.signal }).then(
-      data => { if (!abort.signal.aborted) setResult({ path, attempt, data }); },
-      error => { if (!abort.signal.aborted) setResult({ path, attempt, error }); },
-    );
-    return () => abort.abort();
-  }, [attempt, path, requestPatients]);
-  return { result: result?.path === path && result.attempt === attempt ? result : null,
-    retry: () => setAttempt(value => value + 1) };
-}
-
 function ReadStatus({ result, retry }) {
   if (!result) return <p role="status">Carregando pacientes…</p>;
   return <>
@@ -75,7 +59,7 @@ function ReadStatus({ result, retry }) {
 
 function PatientArrivalAction({ patient }) {
   const navigate = useNavigate();
-  const { requestAttendances } = useAuth();
+  const { requestAttendances, state } = useAuth();
   const [confirming, setConfirming] = useState(false);
 
   async function registerArrival(patientId, signal) {
@@ -87,16 +71,18 @@ function PatientArrivalAction({ patient }) {
 
   return <>
     <Button onClick={() => setConfirming(true)}>Registrar chegada</Button>
-    {confirming && <ConfirmArrivalDialog patient={patient} birthDate={displayBirthDate(patient.birthDate)}
+    {confirming && state.status === 'authenticated' &&
+      <ConfirmArrivalDialog patient={patient} birthDate={displayBirthDate(patient.birthDate)}
       onDismiss={() => setConfirming(false)} onConfirm={registerArrival} />}
   </>;
 }
 
 export function PatientList() {
+  const { requestPatients } = useAuth();
   const [filters, setFilters] = useState({ q: '', birthDate: '', page: 1 });
   const [dateError, setDateError] = useState('');
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''));
-  const { result, retry } = usePatientRead('?' + query);
+  const { result, retry } = useApiRead(requestPatients, '?' + query, { refreshOnResume: true });
   const data = result?.data;
   const lastPage = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
   function search(event) {
@@ -157,10 +143,9 @@ function BackToPatients() {
   return <Button to={receptionPaths.patients} variant="outline">Voltar à listagem</Button>;
 }
 
-function PatientAttendanceHistory({ patientId }) {
-  const [page, setPage] = useState(1);
+function PatientAttendanceHistory({ patientId, page, setPage }) {
   const query = new URLSearchParams({ patientId, page, limit: 10 });
-  const { result, retry } = useAttendanceRead('?' + query);
+  const { result, retry } = useAttendanceRead('?' + query, { refreshOnResume: true });
   const history = result?.data;
 
   return <Card className="reception-history" title="Histórico de atendimentos" description="Registros administrativos deste paciente."
@@ -174,9 +159,11 @@ function PatientAttendanceHistory({ patientId }) {
 }
 
 function PatientRecord({ editing = false }) {
+  const { requestPatients } = useAuth();
   const { pacienteId } = useParams();
   const { state } = useLocation();
-  const { result, retry } = usePatientRead('/' + encodeURIComponent(pacienteId));
+  const [historyPage, setHistoryPage] = useState(1);
+  const { result, retry } = useApiRead(requestPatients, '/' + encodeURIComponent(pacienteId), { refreshOnResume: !editing });
   const patient = result?.data;
   const title = editing ? 'Editar paciente' : 'Detalhes do paciente';
   if (!patient) return <>
@@ -206,7 +193,7 @@ function PatientRecord({ editing = false }) {
         <PatientArrivalAction key={patient.id} patient={patient} />
       </div>
     </Card>
-    <PatientAttendanceHistory patientId={patient.id} key={patient.id} />
+    <PatientAttendanceHistory patientId={patient.id} page={historyPage} setPage={setHistoryPage} key={patient.id} />
   </>;
 }
 

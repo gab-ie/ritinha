@@ -11,7 +11,7 @@ import { useAttendanceRead } from './useAttendanceRead';
 import '../styles/reception.css';
 
 export function ReceptionOverview() {
-  const { result, retry } = useAttendanceRead('/overview');
+  const { result, retry } = useAttendanceRead('/overview', { refreshOnResume: true });
   const overview = result?.data;
   return <>
     <PageHead kicker={false} title="Visão Geral" description="Acompanhe a movimentação da unidade."
@@ -59,7 +59,7 @@ export function ReceptionOverview() {
 export function ReceptionQueue() {
   const [filters, setFilters] = useState({ q: '', status: '', page: 1 });
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''));
-  const { result, retry } = useAttendanceRead('?' + query);
+  const { result, retry } = useAttendanceRead('?' + query, { refreshOnResume: true });
   const data = result?.data;
 
   function search(event) {
@@ -101,20 +101,22 @@ export function ReceptionAttendance() {
 }
 
 function AttendanceRecord({ id }) {
-  const { requestAttendances } = useAuth();
+  const { requestAttendances, state: auth } = useAuth();
   const { state } = useLocation();
   const path = '/' + encodeURIComponent(id);
-  const { result, retry } = useAttendanceRead(path);
-  const [confirming, setConfirming] = useState(false);
-  const [cancelled, setCancelled] = useState(null);
-  const attendance = cancelled ?? result?.data;
+  const { result, retry } = useAttendanceRead(path, { refreshOnResume: true });
+  const [confirmation, setConfirmation] = useState(null);
+  const [cancelled, setCancelled] = useState(false);
+  const attendance = result?.data;
   const patient = attendance?.patient;
+  const canCancel = auth.status === 'authenticated' && attendance?.status === 'aguardando_triagem';
 
   async function cancel(reason, signal) {
-    const saved = await requestAttendances(path + '/cancel', { method: 'POST', body: { reason }, signal });
+    await requestAttendances(path + '/cancel', { method: 'POST', body: { reason }, signal });
     if (!signal.aborted) {
-      setCancelled(saved);
-      setConfirming(false);
+      setCancelled(true);
+      setConfirmation(null);
+      retry();
     }
   }
 
@@ -140,10 +142,11 @@ function AttendanceRecord({ id }) {
             ['Motivo', cancellationReasons[attendance.cancellationReason]],
           ] : []),
         ]} />
-        {attendance.status === 'aguardando_triagem' &&
-          <Button variant="outline" onClick={() => setConfirming(true)}>Cancelar atendimento</Button>}
+        {canCancel &&
+          <Button variant="outline" onClick={() => setConfirmation(result)}>Cancelar atendimento</Button>}
       </>}
     </Card>
-    {confirming && <CancelAttendanceDialog attendance={attendance} onDismiss={() => setConfirming(false)} onConfirm={cancel} />}
+    {canCancel && confirmation === result &&
+      <CancelAttendanceDialog attendance={attendance} onDismiss={() => setConfirmation(null)} onConfirm={cancel} />}
   </>;
 }

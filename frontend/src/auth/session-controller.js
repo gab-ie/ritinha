@@ -22,6 +22,8 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
   let session;
   let operation;
   let visible = true;
+  let nextSessionKey = 0;
+  let readRevision = 0;
   let lastActivity;
   let loginRetryUntil = 0;
   const listeners = new Set();
@@ -37,9 +39,14 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
     previous?.abort.abort();
   }
 
-  function signedOut(message) {
+  function clearSession() {
+    session?.lifetime.abort();
     session = undefined;
     lastActivity = undefined;
+  }
+
+  function signedOut(message) {
+    clearSession();
     publish({ status: 'unauthenticated', message });
   }
 
@@ -48,15 +55,23 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
     signedOut(expiredMessage);
   }
 
-  function showSession({ renewing = false, message } = {}) {
+  function pause(status, details = {}) {
+    if (!session) return publish({ status, ...details });
     const timing = sessionClock(session, clock());
     if (timing.expired) expire();
-    else if (!visible) publish({ status: 'checking' });
-    else publish({ status: 'authenticated', user: session.user, timing, renewing, message });
+    else publish({ status, ...details, user: session.user, sessionKey: session.key, readRevision,
+      timing: { ...timing, nextCheck: timing.remaining } });
   }
 
-  async function run(work, onSuccess, onFailure) {
-    const current = { abort: new AbortController(), started: clock() };
+  function showSession({ renewing = false, message } = {}) {
+    if (!visible) return pause('checking');
+    const timing = sessionClock(session, clock());
+    if (timing.expired) expire();
+    else publish({ status: 'authenticated', user: session.user, sessionKey: session.key, readRevision, timing, renewing, message });
+  }
+
+  async function run(work, onSuccess, onFailure, cancelOnHide = false) {
+    const current = { abort: new AbortController(), started: clock(), cancelOnHide };
     operation = current;
     try {
       const result = await work(current.abort.signal);
@@ -68,9 +83,14 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
     }
   }
 
-  function accept(result, started) {
+  function accept(result, started, refreshing = false) {
     if (session && sessionClock(session, clock()).expired) return expire();
-    session = readSession(result, started);
+    const next = readSession(result, started);
+    const sameSession = session?.userId === next.userId && session.user.role === next.user.role
+      && session.csrfToken === next.csrfToken;
+    if (!sameSession) clearSession();
+    session = { ...next, key: session?.key ?? ++nextSessionKey, lifetime: session?.lifetime ?? new AbortController() };
+    if (refreshing) readRevision++;
     lastActivity ??= started.monotonic;
     showSession();
   }
@@ -78,12 +98,12 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
   function check() {
     if (operation || leaving) return;
     if (session && sessionClock(session, clock()).expired) return expire();
-    publish({ status: 'checking' });
-    return run(api.session, accept, (error) => {
+    pause('checking');
+    return run(api.session, (result, started) => accept(result, started, true), (error) => {
       if (error.status === 401) return signedOut(session ? expiredMessage : undefined);
-      session = undefined;
-      publish({ status: 'unavailable', retry: 'session', message: failureMessage(error, 'session') });
-    });
+      if (error.status === 403) clearSession();
+      pause('unavailable', { retry: 'session', message: failureMessage(error, 'session') });
+    }, true);
   }
 
   function updateLoginRestriction() {
@@ -122,16 +142,15 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
       if (error.status === 401) return expire();
       const message = failureMessage(error, 'activity');
       if (error.status === 429) return showSession({ message });
-      session = undefined;
-      publish({ status: 'unavailable', retry: 'session', message });
-    });
+      pause('unavailable', { retry: 'session', message });
+    }, true);
   }
 
   function logout() {
     if (snapshot.status === 'signing-out') return;
     const previous = session?.csrfToken;
     cancel();
-    session = undefined;
+    clearSession();
     leaving = true;
     logoutIntent?.write(true);
     publish({ status: 'signing-out' });
@@ -150,18 +169,61 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
     });
   }
 
+  function waitForConfirmation(signal) {
+    signal.throwIfAborted();
+    if (sessionClock(session, clock()).expired) expire();
+    signal.throwIfAborted();
+    if (snapshot.status === 'authenticated') return;
+    return new Promise((resolve, reject) => {
+      function stop() {
+        listeners.delete(confirmed);
+        signal.removeEventListener('abort', cancelled);
+      }
+      function confirmed() {
+        if (snapshot.status !== 'authenticated') return;
+        stop();
+        resolve();
+      }
+      function cancelled() {
+        stop();
+        reject(signal.reason);
+      }
+      listeners.add(confirmed);
+      signal.addEventListener('abort', cancelled, { once: true });
+    });
+  }
+
   async function requestAuthenticated(request, path, { method = 'GET', body, signal } = {}) {
-    if (snapshot.status !== 'authenticated' || sessionClock(session, clock()).expired) {
-      if (snapshot.status === 'authenticated') expire();
+    if (session && sessionClock(session, clock()).expired) expire();
+    if (snapshot.status !== 'authenticated') {
+      if (session) throw Object.assign(new Error('Aguarde a confirmação da sessão.'), { status: 503 });
       throw Object.assign(new Error(expiredMessage), { status: 401 });
     }
-    const { csrfToken } = session;
+    const { csrfToken, lifetime } = session;
+    const requestSignal = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
+    requestSignal.throwIfAborted();
+    let result;
     try {
-      return await request(path, { method, body, signal, csrfToken: method === 'GET' ? undefined : csrfToken });
+      result = await request(path, { method, body, signal: requestSignal, csrfToken: method === 'GET' ? undefined : csrfToken });
     } catch (error) {
-      if (error.status === 401 && session?.csrfToken === csrfToken) expire();
+      requestSignal.throwIfAborted();
+      if (error.status === 401) {
+        expire();
+        throw error;
+      }
+      if (error.status === 403 && error.code === 'PERMISSION_DENIED') {
+        cancel();
+        clearSession();
+        check();
+        throw error;
+      }
+      await waitForConfirmation(requestSignal);
+      requestSignal.throwIfAborted();
       throw error;
     }
+    await waitForConfirmation(requestSignal);
+    requestSignal.throwIfAborted();
+    return result;
   }
 
   return {
@@ -179,16 +241,19 @@ export function createSessionController(api, { clock = readClock, logoutIntent }
     requestAttendances: (path, options) => requestAuthenticated(api.attendances, path, options),
     requestTriages: (path, options) => requestAuthenticated(api.triages, path, options),
     tick() {
-      if (snapshot.status === 'authenticated') showSession({ renewing: snapshot.renewing, message: snapshot.message });
+      if (session && sessionClock(session, clock()).expired) expire();
+      else if (snapshot.status === 'authenticated') showSession({ renewing: snapshot.renewing, message: snapshot.message });
       else if (snapshot.retryInSeconds) updateLoginRestriction();
     },
     suspend() {
+      if (!visible) return;
       visible = false;
-      if (snapshot.status === 'authenticated') publish({ status: 'checking' });
+      if (operation?.cancelOnHide) cancel();
+      if (snapshot.status === 'authenticated') pause('checking');
     },
     resume() {
       visible = true;
-      if (snapshot.status === 'checking' || snapshot.status === 'authenticated') return check();
+      if (snapshot.status === 'checking' || snapshot.status === 'authenticated' || snapshot.retry === 'session') return check();
       if (snapshot.retryInSeconds) updateLoginRestriction();
     },
     cancel,

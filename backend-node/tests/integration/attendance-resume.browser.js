@@ -1,0 +1,274 @@
+// Execute com node e RITA_CHROME_PATH apontando para o Chrome. RITA_BROWSER_DIST pode indicar outro build do frontend.
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const { once } = require('node:events');
+const { createReadStream } = require('node:fs');
+const { access, mkdtemp, readFile, readdir, rm } = require('node:fs/promises');
+const { createServer } = require('node:http');
+const { tmpdir } = require('node:os');
+const { basename, dirname, extname, join, resolve } = require('node:path');
+const { test } = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
+const { createApp } = require('../../src/app');
+const { readAuthConfig } = require('../../src/config/auth');
+const { withMigrationDatabase } = require('../../src/database/migrations');
+const { withApplicationDatabase } = require('../../src/database/sequelize');
+const { createAuthRouter } = require('../../src/http/auth');
+const { createAttendancesRouter } = require('../../src/http/attendances');
+const { createPatientsRouter } = require('../../src/http/patients');
+const { createTriagesRouter } = require('../../src/http/triages');
+const { defineAttendance } = require('../../src/models/attendance');
+const { definePatient } = require('../../src/models/patient');
+const { defineTriage } = require('../../src/models/triage');
+const { defineUser } = require('../../src/models/user');
+const { hashPassword } = require('../../src/services/passwords');
+const { createSessions } = require('../../src/services/sessions');
+
+async function until(read, description) {
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+        const value = await read();
+        if (value) return value;
+        await delay(25);
+    }
+    assert.fail('Tempo excedido para ' + description);
+}
+
+async function withChrome(executable, visit) {
+    const temp = resolve(tmpdir());
+    const profile = await mkdtemp(join(temp, 'rita-chrome-'));
+    const chrome = spawn(executable, ['--headless=new', '--disable-background-networking', '--no-first-run',
+        '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore', windowsHide: true });
+    const closed = new Promise(done => chrome.once('close', done));
+    const launchError = new Promise((_, fail) => chrome.once('error', fail));
+    let socket;
+    try {
+        const port = await Promise.race([launchError, closed.then(() => assert.fail('O Chrome foi encerrado.')),
+            until(async () => {
+                const address = await readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '');
+                return Number(address.split(/\s/u)[0]);
+            }, 'iniciar o Chrome')]);
+        const [target] = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+        socket = new WebSocket(target.webSocketDebuggerUrl);
+        await new Promise((opened, rejected) => {
+            socket.addEventListener('open', opened, { once: true });
+            socket.addEventListener('error', rejected, { once: true });
+        });
+        let sequence = 0;
+        const pending = new Map();
+        const paths = [];
+        socket.addEventListener('close', () => {
+            for (const result of pending.values()) result.reject(new Error('Conexão com o Chrome encerrada.'));
+            pending.clear();
+        });
+        socket.addEventListener('message', event => {
+            const message = JSON.parse(event.data);
+            if (message.method === 'Network.requestWillBeSent') paths.push(new URL(message.params.request.url).pathname);
+            const result = pending.get(message.id);
+            if (!result) return;
+            pending.delete(message.id);
+            if (message.error) result.reject(new Error(message.error.message));
+            else result.resolve(message.result);
+        });
+        function send(method, params = {}) {
+            const id = ++sequence;
+            const result = Promise.withResolvers();
+            pending.set(id, result);
+            socket.send(JSON.stringify({ id, method, params }));
+            return result.promise;
+        }
+        const evaluate = async (fn, ...args) => {
+            const { result, exceptionDetails } = await send('Runtime.evaluate', {
+                expression: '(' + fn + ')(...' + JSON.stringify(args) + ')', returnByValue: true
+            });
+            if (exceptionDetails) throw new Error(result.description);
+            return result.value;
+        };
+        await send('Network.enable');
+        await visit({ send, evaluate, target, paths });
+    } finally {
+        socket?.close();
+        chrome.kill();
+        await closed;
+        assert.equal(dirname(profile), temp);
+        await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+}
+
+async function verifyPage(browser, origin, { desk, nurse, interceptRead }) {
+    const { send, evaluate, target, paths } = browser;
+    const { Cookie, ...deskHeaders } = desk;
+    await send('Network.setCookie', { name: 'rita_session', value: Cookie.split('=')[1], url: origin, httpOnly: true, sameSite: 'Strict' });
+    const post = async (path, body, headers) => {
+        const res = await fetch(origin + path, { method: 'POST', headers, body: JSON.stringify(body) });
+        assert.equal(res.status, 201, path);
+        return res.json();
+    };
+    const patient = await post('/api/patients', { fullName: 'Pessoa sintética', birthDate: '2000-01-01',
+        documentAbsenceReason: 'nao_possui' }, desk);
+    const arrival = await post('/api/attendances', { patientId: patient.id }, desk);
+    const path = '/api/attendances/' + arrival.id;
+    const count = url => paths.filter(request => request === url).length;
+    const includes = text => evaluate(value => document.body?.innerText.includes(value), text);
+    const text = value => until(() => includes(value), value);
+    const click = value => evaluate(label => {
+        const button = [...document.querySelectorAll('main button')].find(item => item.textContent.trim() === label);
+        if (!button || button.disabled) return false;
+        button.click();
+        return true;
+    }, value);
+    const inBackground = async action => {
+        const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+        await send('Target.activateTarget', { targetId });
+        await until(() => evaluate(() => document.hidden), 'ocultar os detalhes da Recepção');
+        await action();
+        await send('Target.activateTarget', { targetId: target.id });
+        await until(() => evaluate(() => !document.hidden), 'voltar aos detalhes da Recepção');
+        await send('Target.closeTarget', { targetId });
+    };
+
+    await send('Page.navigate', { url: origin + '/recepcao/atendimentos/' + arrival.id });
+    await text('Aguardando triagem');
+    await text('Cancelar atendimento');
+    assert.equal(await click('Cancelar atendimento'), true);
+    await until(() => evaluate(() => Boolean(document.querySelector('dialog[open]'))), 'abrir a confirmação');
+    await inBackground(async () => {});
+    await text('Aguardando triagem');
+    assert.equal(await evaluate(() => Boolean(document.querySelector('dialog[open]'))), false);
+
+    const initialReads = count(path);
+    const initialChecks = count('/api/auth/session');
+    try {
+        const oldRead = interceptRead(path, { body: arrival });
+        assert.equal(await click('Atualizar'), true);
+        await until(oldRead.started, 'iniciar a leitura anterior');
+        await text('Carregando atendimentos');
+        assert.equal(await includes('Cancelar atendimento'), false);
+        await inBackground(async () => { await post('/api/triages', { attendanceId: arrival.id }, nurse); });
+        await text('Em triagem');
+        assert.ok(count('/api/auth/session') > initialChecks);
+        assert.ok(count(path) >= initialReads + 2);
+        assert.equal(await includes('Cancelar atendimento'), false);
+        await oldRead.release();
+        assert.equal(await includes('Aguardando triagem'), false);
+
+        const unavailable = interceptRead(path, { status: 503 });
+        await inBackground(async () => {});
+        await until(unavailable.started, 'iniciar a leitura indisponível');
+        await text('Carregando atendimentos');
+        assert.equal(await includes('Cancelar atendimento'), false);
+        await unavailable.release();
+        await text('Falha de comunicação ao consultar atendimentos');
+        assert.equal(await click('Tentar novamente'), true);
+        await text('Em triagem');
+
+        const revoked = interceptRead(path);
+        await inBackground(async () => {});
+        await until(revoked.started, 'iniciar a leitura que será revogada');
+        const logout = await fetch(origin + '/api/auth/logout', { method: 'POST', headers: { ...deskHeaders, Cookie } });
+        assert.equal(logout.status, 204);
+        await revoked.release();
+        await text('Usuário ou E-mail');
+        assert.equal(await includes('Em triagem'), false);
+        assert.equal(count('/api/auth/session/activity'), 0);
+    } finally {
+        interceptRead.cleanup();
+    }
+}
+
+test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba', async () => {
+    const executable = process.env.RITA_CHROME_PATH;
+    assert.ok(executable, 'Informe RITA_CHROME_PATH para executar este teste de navegador.');
+    const dist = resolve(process.env.RITA_BROWSER_DIST ?? join(__dirname, '../../../frontend/dist'));
+    await access(join(dist, 'index.html'));
+    await withMigrationDatabase('test', async ({ sequelize: db, target }) => {
+        assert.equal(target.database, 'rita_test');
+        const schema = 'rita_browser_' + randomUUID().replaceAll('-', '');
+        await db.query('CREATE SCHEMA ' + schema);
+        try {
+            await db.query('GRANT USAGE ON SCHEMA ' + schema + ' TO rita_test_app');
+            const context = db.getQueryInterface();
+            const migrations = join(__dirname, '../../migrations');
+            for (const file of (await readdir(migrations)).filter(name => name.endsWith('.js')).sort()) {
+                await require(join(migrations, file)).up({ context }, schema);
+            }
+            await withApplicationDatabase('test', async ({ sequelize }) => {
+                const User = defineUser(sequelize).schema(schema);
+                const Patient = definePatient(sequelize).schema(schema);
+                const Attendance = defineAttendance(sequelize, Patient);
+                const Triage = defineTriage(sequelize, Attendance, User);
+                const password = 'Conta sintética ' + randomUUID();
+                const passwordHash = await hashPassword(password);
+                for (const role of ['recepcao', 'enfermagem']) {
+                    await User.create({ username: role, email: role + '@example.invalid', full_name: 'Pessoa ' + role,
+                        role, is_active: true, password_hash: passwordHash });
+                }
+
+                let app;
+                let nextRead;
+                const releases = new Set();
+                function interceptRead(path, response) {
+                    let started = false;
+                    const completed = Promise.withResolvers();
+                    nextRead = { path, response, onStart: () => { started = true; }, completed };
+                    releases.add(completed.resolve);
+                    return {
+                        started: () => started,
+                        async release() {
+                            completed.resolve();
+                            releases.delete(completed.resolve);
+                            await delay(100);
+                        }
+                    };
+                }
+                interceptRead.cleanup = () => { for (const release of releases) release(); };
+                const server = createServer(async (req, res) => {
+                    if (req.method === 'GET' && nextRead?.path === req.url) {
+                        const { response, onStart, completed } = nextRead;
+                        nextRead = undefined;
+                        onStart();
+                        await completed.promise;
+                        if (response) {
+                            res.writeHead(response.status ?? 200, { 'Content-Type': 'application/json' });
+                            res.end(JSON.stringify(response.body ?? {}));
+                            return;
+                        }
+                    }
+                    if (req.url.startsWith('/api/')) return app(req, res);
+                    const url = new URL(req.url, 'http://127.0.0.1').pathname;
+                    const file = url.startsWith('/assets/') ? join(dist, 'assets', basename(url)) : join(dist, 'index.html');
+                    const mime = { '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html; charset=utf-8' };
+                    res.setHeader('Content-Type', mime[extname(file)] ?? 'application/octet-stream');
+                    createReadStream(file).on('error', () => res.writeHead(404).end()).pipe(res);
+                });
+                server.listen(0, '127.0.0.1');
+                await once(server, 'listening');
+                try {
+                    const origin = 'http://127.0.0.1:' + server.address().port;
+                    const config = readAuthConfig({ AUTH_ORIGIN: origin }, server.address().port);
+                    const sessions = createSessions(sequelize, config, { schema });
+                    const auth = { config, getAuthContext: async () => ({ User, Patient, Attendance, Triage, sessions }) };
+                    app = createApp(createAuthRouter(auth), null, createPatientsRouter(auth),
+                        createAttendancesRouter(auth), createTriagesRouter(auth));
+                    async function login(username) {
+                        const headers = { Origin: origin, 'Content-Type': 'application/json' };
+                        const res = await fetch(origin + '/api/auth/login', { method: 'POST', headers,
+                            body: JSON.stringify({ identifier: username, password }) });
+                        assert.equal(res.status, 200);
+                        return { ...headers, Cookie: res.headers.get('Set-Cookie').split(';')[0],
+                            'X-CSRF-Token': (await res.json()).csrfToken };
+                    }
+                    const desk = await login('recepcao');
+                    const nurse = await login('enfermagem');
+                    await withChrome(executable, browser => verifyPage(browser, origin, { desk, nurse, interceptRead }));
+                } finally {
+                    interceptRead.cleanup();
+                    await new Promise((done, failed) => server.close(error => error ? failed(error) : done()));
+                }
+            });
+        } finally {
+            await db.query('DROP SCHEMA ' + schema + ' CASCADE');
+        }
+    });
+});
