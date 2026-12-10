@@ -18,6 +18,7 @@ const { defineAttendance } = require('../../src/models/attendance');
 const { defineTriage } = require('../../src/models/triage');
 const { hashPassword } = require('../../src/services/passwords');
 const { createSessions } = require('../../src/services/sessions');
+const { nursingOverview } = require('../../src/services/triage-reads');
 
 const previous = ['20261206000000-create-users', '20261206010000-create-auth-sessions',
     '20261208000000-add-user-management', '20261208010000-add-user-access-management',
@@ -312,6 +313,8 @@ async function verify(t, schema, db, app) {
     const startFixture = async () => (await start(await waiting('Pessoa sintética ficha clínica')).expect(201)).body;
     const minimal = { chiefComplaint: 'Queixa sintética', riskClassification: 'verde', destination: 'sala_espera' };
     const ready = async record => (await patch(record.id, { version: 0, ...minimal }).expect(200)).body;
+    const history = (params = '', headers = nurse) => get(root + '/history' + params, headers);
+    const overview = (headers = nurse) => get(root + '/overview', headers);
     const existing = await startFixture();
 
     await t.test('a oitava migration preserva as fichas iniciadas e permite reversão antes de registros clínicos', async () => {
@@ -603,5 +606,93 @@ async function verify(t, schema, db, app) {
             { bind: { id: record.attendance.id } }), sqlError('23514'));
         await assert.rejects(clinicalMigration.down({ context: db.getQueryInterface() }, schema), sqlError('23514'));
         await detail(id).expect(200);
+    });
+
+    await t.test('histórico e visão geral exigem autorização e rejeitam filtros inválidos', async () => {
+        for (const [headers, status] of [[{}, 401], [reception, 403], [logins.medico, 403], [logins.admin, 403]]) {
+            await history('', headers).expect(status);
+            await overview(headers).expect(status);
+        }
+        await get(root + '/overview?actor=outro').expect(400);
+        await history('?professionalId=outro').expect(400);
+        await history('?limit=51').expect(400);
+        for (const params of ['?from=2026-02-29', '?to=10/02/2026', '?from=2026-02-11&to=2026-02-10',
+            '?to=2026-02-10&to=2026-02-11', '?from=0000-02-10']) {
+            await history(params).expect(422).expect(r => assert.equal(r.body.error.code, 'INVALID_TRIAGE_PERIOD'));
+        }
+    });
+
+    await t.test('conclusão atualiza fila e visão geral, e histórico permanece após avanço administrativo', async () => {
+        const { id: patientId, recordNumber } = await patient('Pessoa Sintética Histórico', { socialName: 'Nome social histórico' });
+        const { id: attendanceId } = await arrive(patientId);
+        const { body: started } = await start(attendanceId).expect(201);
+        const query = '?q=' + recordNumber;
+        await history(query).expect(200).expect({ page: 1, limit: 20, total: 0, items: [] });
+        const { body: before } = await overview().expect(200);
+        const { version } = await ready(started);
+        const { body: done } = await finalize(started.id, { version }).expect(200);
+        const { body: after } = await overview().expect(200);
+        assert.equal(after.inTriage, before.inTriage - 1);
+        assert.equal(after.awaiting, before.awaiting);
+        assert.equal(after.completedToday, before.completedToday + 1);
+        assert.deepEqual(after.recentCompletions[0], { id: done.id, finalizedAt: done.finalizedAt, patientName: 'Nome social histórico' });
+        const otherNurse = await login('enfermagem2');
+        const { body: otherOverview } = await overview(otherNurse).expect(200);
+        assert.equal(otherOverview.completedToday, after.completedToday);
+        assert.ok(!otherOverview.recentCompletions.some(item => item.id === done.id));
+        await history(query, otherNurse).expect(200).expect({ page: 1, limit: 20, total: 0, items: [] });
+        await queue(query).expect(200).expect(r => assert.equal(r.body.total, 0));
+
+        const item = { id: done.id, patientName: 'Nome social histórico', recordNumber, status: 'concluida',
+            professionalName: 'Profissional enfermagem', startedAt: done.startedAt, finalizedAt: done.finalizedAt };
+        for (const q of [recordNumber, 'Pessoa Sintética Histórico', 'nome social histórico']) {
+            await history('?q=' + encodeURIComponent(q)).expect(200).expect(r => assert.deepEqual(r.body.items, [item]));
+        }
+        for (const status of ['em_consulta', 'finalizado']) {
+            // Simula a transição futura somente no esquema descartável.
+            await db.transaction(async transaction => {
+                await db.query(`ALTER TABLE ${schema}.attendances DISABLE TRIGGER attendances_guard_transition`, { transaction });
+                await db.query(`UPDATE ${schema}.attendances SET status = $status WHERE id = $attendanceId`,
+                    { bind: { status, attendanceId }, transaction });
+                await db.query(`ALTER TABLE ${schema}.attendances ENABLE TRIGGER attendances_guard_transition`, { transaction });
+            });
+            await history(query).expect(200).expect(r => assert.deepEqual(r.body.items, [item]));
+            await detail(done.id).expect(200).expect(r => {
+                assert.equal(r.body.attendance.status, status);
+                assert.deepEqual(r.body.clinical, done.clinical);
+            });
+        }
+        await patch(done.id, { version: done.version, narrative: 'Alteração indevida' }).expect(409);
+    });
+
+    await t.test('datas civis em São Paulo limitam conclusões por finalized_at e paginam com desempate estável', async () => {
+        const ids = [];
+        for (const [index, time] of ['2026-02-10T02:59:59.999Z', '2026-02-10T03:00:00Z', '2026-02-10T03:00:00Z',
+            '2026-02-11T03:00:00Z'].entries()) {
+            const draft = await ready((await start(await waiting('Limite operacional sintético ' + index)).expect(201)).body);
+            const { body: done } = await finalize(draft.id, { version: draft.version }).expect(200);
+            await db.transaction(async transaction => {
+                await db.query(`ALTER TABLE ${schema}.triages DISABLE TRIGGER triages_guard_update`, { transaction });
+                await db.query(`UPDATE ${schema}.triages SET started_at = '2026-02-09T00:00:00Z',
+                    created_at = '2026-02-09T00:00:00Z', risk_classified_at = $time, finalized_at = $time,
+                    updated_at = '2026-02-12T00:00:00Z' WHERE id = $id`, { bind: { time, id: done.id }, transaction });
+                await db.query(`SET CONSTRAINTS ALL IMMEDIATE`, { transaction });
+                await db.query(`ALTER TABLE ${schema}.triages ENABLE TRIGGER triages_guard_update`, { transaction });
+            });
+            ids.push(done.id);
+        }
+        const params = '?q=Limite+operacional&from=2026-02-10&to=2026-02-10&limit=1';
+        for (const [index, id] of ids.slice(1, 3).sort().reverse().entries()) {
+            await history(params + '&page=' + (index + 1)).expect(200).expect(r => {
+                assert.equal(r.body.total, 2);
+                assert.deepEqual(r.body.items.map(item => item.id), [id]);
+            });
+        }
+        for (const [time, day, completed] of [['2026-02-10T02:59:59.999Z', '2026-02-09', 1],
+            ['2026-02-10T03:00:00Z', '2026-02-10', 2], ['2026-02-11T03:00:00Z', '2026-02-11', 1]]) {
+            const summary = await nursingOverview(Triage, users.enfermagem.id, undefined, time);
+            assert.equal(summary.operationalDate, day);
+            assert.equal(summary.completedToday, completed);
+        }
     });
 }

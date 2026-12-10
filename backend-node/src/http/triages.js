@@ -2,7 +2,8 @@ const express = require('express');
 const { createAuthMiddleware, reject } = require('../middlewares/auth');
 const { requirePermission } = require('../middlewares/authorization');
 const { AttendanceError } = require('../services/attendances');
-const { permissions, strictFields, listQueue, getTriage, startTriage, readClinicalTriage, writeTriage } = require('../services/triages');
+const { permissions, strictFields, listQueue, getTriage, startTriage, readClinicalTriage, writeTriage,
+    readTriageHistory, readNursingOverview } = require('../services/triages');
 
 function createTriagesRouter({ config, getAuthContext }) {
     const router = express.Router();
@@ -11,6 +12,13 @@ function createTriagesRouter({ config, getAuthContext }) {
     router.get('/queue', requirePermission(permissions.queue), async (req, res) => {
         const { Triage } = await getAuthContext();
         res.json(await listQueue(Triage, res.locals.auth.user.id, req.query));
+    });
+    router.get('/history', requirePermission(permissions.read), async (req, res) => {
+        res.json(await readTriageHistory(await getAuthContext(), res.locals.auth, req.query));
+    });
+    router.get('/overview', requirePermission(permissions.queue), requirePermission(permissions.read), async (req, res) => {
+        strictFields(req.query, []);
+        res.json(await readNursingOverview(await getAuthContext(), res.locals.auth));
     });
     router.get('/:id', requirePermission(permissions.read), async (req, res) => {
         strictFields(req.query, []);

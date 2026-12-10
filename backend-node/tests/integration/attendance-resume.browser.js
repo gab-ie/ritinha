@@ -290,6 +290,68 @@ async function verifyClinical({ send, evaluate, target, paths }, origin, { desk,
     }
 }
 
+async function verifyNursingHistory({ send, evaluate, target, paths }, origin, { desk, nurse, parallelNurse }) {
+    async function write(path, headers, data, status = 201, method = 'POST') {
+        const res = await fetch(origin + path, { method, headers, body: JSON.stringify(data) });
+        assert.equal(res.status, status, path);
+        return res.json();
+    }
+    async function draft(name) {
+        const patient = await write('/api/patients', desk, { fullName: name, birthDate: '2000-01-01', documentAbsenceReason: 'nao_possui' });
+        const attendance = await write('/api/attendances', desk, { patientId: patient.id });
+        const started = await write('/api/triages', parallelNurse, { attendanceId: attendance.id });
+        return write('/api/triages/' + started.id, parallelNurse, { version: 0, chiefComplaint: 'Queixa de validação sintética',
+            riskClassification: 'verde', destination: 'sala_espera', heightM: '1.730' }, 200, 'PATCH');
+    }
+    async function finalizeInBackground(record) {
+        const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+        await send('Target.activateTarget', { targetId });
+        await until(() => evaluate(() => document.hidden), 'ocultar a consulta da Enfermagem');
+        try {
+            await write('/api/triages/' + record.id + '/finalize', parallelNurse, { version: record.version }, 200);
+        } finally {
+            await send('Target.activateTarget', { targetId: target.id });
+            await send('Target.closeTarget', { targetId });
+        }
+    }
+    const text = value => until(() => evaluate(needle => document.querySelector('main')?.innerText.includes(needle), value), value);
+    const count = path => paths.filter(request => request === path).length;
+    const firstName = 'Pessoa sintética painel concluído';
+    const secondName = 'Pessoa sintética histórico atualizado';
+    const first = await draft(firstName);
+    const second = await draft(secondName);
+    await send('Network.setCookie', { name: 'rita_session', value: nurse.Cookie.split('=')[1], url: origin,
+        httpOnly: true, sameSite: 'Strict' });
+    await send('Page.navigate', { url: origin + '/enfermagem' });
+    await text('Triagens concluídas hoje');
+    const total = () => evaluate(() => Number([...document.querySelectorAll('.stat')]
+        .find(item => item.querySelector('.stat-label').textContent === 'Triagens concluídas hoje')?.querySelector('.stat-value').textContent));
+    const before = await total();
+    const overviewReads = count('/api/triages/overview');
+    await finalizeInBackground(first);
+    await text(firstName);
+    assert.equal(await total(), before + 1);
+    assert.ok(count('/api/triages/overview') > overviewReads);
+
+    await send('Page.navigate', { url: origin + '/enfermagem/registros' });
+    await text(firstName);
+    assert.equal(await evaluate(name => document.querySelector('main').innerText.includes(name), secondName), false);
+    const historyReads = count('/api/triages/history');
+    const sessions = count('/api/auth/session');
+    await finalizeInBackground(second);
+    await text(secondName);
+    assert.ok(count('/api/triages/history') > historyReads);
+    assert.ok(count('/api/auth/session') > sessions);
+
+    await evaluate(name => [...document.querySelectorAll('tbody tr')].find(row => row.innerText.includes(name)).querySelector('a').click(), secondName);
+    await text('Queixa de validação sintética');
+    for (const value of ['1,73 m', 'Verde — Pouco urgente', 'Aguardando consulta', 'Concluída', 'Finalizada por']) await text(value);
+    assert.equal(await evaluate(() => Boolean(document.querySelector('main [name=chiefComplaint]'))), false);
+    assert.equal(await evaluate(() => [...document.querySelectorAll('main button')]
+        .some(button => ['Salvar rascunho', 'Finalizar triagem'].includes(button.textContent.trim()))), false);
+    assert.equal(count('/api/auth/session/activity'), 0);
+}
+
 test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba', async t => {
     const executable = process.env.RITA_CHROME_PATH;
     assert.ok(executable, 'Informe RITA_CHROME_PATH para executar este teste de navegador.');
@@ -381,6 +443,11 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                         await withChrome(executable, browser => verifyClinical(browser, origin, {
                             desk: activeDesk, nurse, parallelNurse, interceptRead
                         }));
+                    });
+                    await t.test('conclusões em outra sessão atualizam painel e histórico, com ficha em leitura', async () => {
+                        const activeDesk = await login('recepcao');
+                        const parallelNurse = await login('enfermagem');
+                        await withChrome(executable, browser => verifyNursingHistory(browser, origin, { desk: activeDesk, nurse, parallelNurse }));
                     });
                     await t.test('filtros de datas usam formato brasileiro, validam e limpam no Chrome', async () => {
                         const admin = await login('admin');

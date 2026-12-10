@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { useParams } from 'react-router';
+import { generatePath, useParams } from 'react-router';
 import { Button, Card, Field, FormGrid, SectionBlock, Shortcut } from '../components/UI';
 import {
-  ClinicalField, ClinicalHeading, ClinicalRecordUnavailable,
+  ClinicalField, ClinicalFilters, ClinicalHeading, ClinicalRecordUnavailable,
   ClinicalSection, ClinicalStats, ClinicalSummary, ClinicalTable,
 } from '../components/ClinicalUI';
+import { AttendancePagination } from '../components/ReceptionAttendanceList';
 import { nursingPaths, triageDestinations } from '../config/navigation';
 import { useAuth } from '../auth/context';
 import { useApiRead } from './useAttendanceRead';
@@ -13,24 +14,37 @@ import { attendanceStatuses, displayAttendanceTime } from '../config/attendances
 import { displayBirthDate } from './patient-fields';
 import { allergyOptions, directionMessage, finalizationMessage, measurementDisplay, measurements, riskCategory, riskOptions,
   triageDraft, triagePatch } from './triage-record';
-import { triageError } from '../config/triages';
+import { triageError, triageHistoryPath } from '../config/triages';
 import '../styles/clinical.css';
 
-const overviewStats = [['awaiting', 'Pacientes aguardando triagem'], ['inTriage', 'Triagens em andamento']];
+const overviewStats = [['awaiting', 'Pacientes aguardando triagem'], ['inTriage', 'Triagens em andamento'],
+  ['completedToday', 'Triagens concluídas hoje']];
+
+function CompletedTriageLink({ id }) {
+  return <Button variant="outline" to={generatePath(nursingPaths.record, { triageId: id })}>Consultar ficha</Button>;
+}
 
 export function NursingOverview() {
   const { state, requestTriages } = useAuth();
-  const { result, retry } = useApiRead(requestTriages, '/queue?limit=1', { refreshOnResume: true });
+  const { result, retry } = useApiRead(requestTriages, '/overview', { refreshOnResume: true });
+  const data = result?.data;
   return <>
     <ClinicalHeading title="Visão Geral" role="Enfermeiro(a)" professional={state.user.name} />
-    <ClinicalSection title="Atividades da Enfermagem" description="Atendimentos ativos no setor."
+    <ClinicalSection title="Atividades da Enfermagem" description="Indicadores de toda a Enfermagem."
       action={<Button variant="outline" data-session-control disabled={!result} onClick={retry}>Atualizar</Button>}>
-      {result?.data ? <ClinicalStats items={overviewStats} values={result.data} /> : <TriageReadStatus result={result} retry={retry} />}
+      {data ? <ClinicalStats items={overviewStats} values={data} /> : <TriageReadStatus result={result} retry={retry} />}
     </ClinicalSection>
+    {data && <ClinicalSection title="Minhas conclusões recentes">
+      <Card className="clinical-list"><ClinicalTable label="Minhas conclusões recentes" size="compact"
+        columns={['Paciente', 'Conclusão', 'Ação']} emptyTitle="Nenhuma triagem concluída por você."
+        rows={data.recentCompletions.map(item => ({ id: item.id, cells: [
+          item.patientName, displayAttendanceTime(item.finalizedAt), <CompletedTriageLink id={item.id} />,
+        ] }))} /></Card>
+    </ClinicalSection>}
     <ClinicalSection title="Acesso rápido" description="Atalhos para as principais funcionalidades do setor.">
       <div className="shortcut-grid">
         <Shortcut title="Acessar fila de triagem" text="Gerenciar pacientes aguardando atendimento." icon="users" to={nursingPaths.queue} ctaVariant="primary" />
-        <Shortcut title="Registros de triagem" text="Consultar a disponibilidade do histórico de triagens concluídas." icon="file-text" to={nursingPaths.history} cta="Abrir" ctaVariant="outline" />
+        <Shortcut title="Registros de triagem" text="Consultar as triagens que você concluiu." icon="file-text" to={nursingPaths.history} cta="Abrir" ctaVariant="outline" />
       </div>
     </ClinicalSection>
   </>;
@@ -49,11 +63,13 @@ function TriageRecord({ id, back, backLabel, readOnly }) {
   const path = '/' + encodeURIComponent(id);
   const { result, retry } = useApiRead(requestTriages, path + '/clinical', { refreshOnResume: true });
   const [initial, setInitial] = useState(null);
-  const unavailable = [401, 403, 404].includes(result?.error?.status);
+  const unfinished = readOnly && result?.data && !result.data.finalizedAt;
+  const unavailable = unfinished || [401, 403, 404].includes(result?.error?.status);
   if (unavailable && initial) setInitial(null);
-  if (!initial && result?.data) setInitial(result.data);
+  if (!unavailable && !initial && result?.data) setInitial(result.data);
   const heading = <ClinicalHeading title="Ficha de Triagem"
     action={<Button to={back} icon="arrow-left" variant="outline">{backLabel}</Button>} />;
+  if (unfinished) return <>{heading}<Card><p role="status">Esta triagem ainda está em andamento.</p></Card></>;
   if (!initial || unavailable) return <>{heading}<Card><TriageReadStatus result={result} retry={retry} /></Card></>;
   return <>{heading}<TriageEditor initial={initial} result={result} retry={retry} path={path} readOnly={readOnly}
     onAccessLost={() => { setInitial(null); retry(); }} /></>;
@@ -183,7 +199,7 @@ function TriageEditor({ initial, result, retry, path, readOnly, onAccessLost }) 
           <ClinicalSummary fields={[
             ['Nome completo', patient.fullName], ...(patient.socialName ? [['Nome social', patient.socialName]] : []),
             ['Prontuário', patient.recordNumber], ['Data de nascimento', displayBirthDate(patient.birthDate)],
-            ['Chegada', displayAttendanceTime(attendance.arrivedAt)], ['Situação', attendanceStatuses[attendance.status]],
+            ['Chegada', displayAttendanceTime(attendance.arrivedAt)], ['Situação do atendimento', attendanceStatuses[attendance.status]],
           ]} />
         </SectionBlock>
         <SectionBlock number="2" title="Motivo do atendimento" subtitle="Queixa, relato, alergias e antecedentes pertinentes.">
@@ -238,6 +254,7 @@ function TriageEditor({ initial, result, retry, path, readOnly, onAccessLost }) 
         <SectionBlock number="6" title="Responsável e finalização" subtitle="Registro profissional e estado da ficha.">
           <ClinicalSummary fields={[
             ['Profissional responsável', professionalName], ['Início', displayAttendanceTime(startedAt)],
+            ['Situação da triagem', finalized ? 'Concluída' : 'Em andamento'],
             ...(finalized ? [['Finalizada por', professionalName], ['Conclusão', displayAttendanceTime(view.finalizedAt)]] : []),
           ]} />
           {!viewing && active && <div className="clinical-action-row">
@@ -259,25 +276,51 @@ function TriageEditor({ initial, result, retry, path, readOnly, onAccessLost }) 
   </>;
 }
 
+const initialHistory = { q: '', from: '', to: '', page: 1 };
+
 export function TriageHistory() {
-  const { state } = useAuth();
+  const { state, requestTriages } = useAuth();
+  const [filters, setFilters] = useState(initialHistory);
+  const [filterError, setFilterError] = useState('');
+  const path = triageHistoryPath(filters);
+  const { result, retry } = useApiRead(requestTriages, path, { refreshOnResume: true });
+  const data = result?.data;
+
+  function search({ q = '', from = '', to = '' }) {
+    if (from && to && from > to) {
+      setFilterError('A data final deve ser igual ou posterior à data inicial.');
+      return;
+    }
+    setFilterError('');
+    const next = { q: q.trim(), from, to, page: 1 };
+    if (triageHistoryPath(next) === path) retry();
+    else setFilters(next);
+  }
+
   return <>
     <ClinicalHeading title="Registros de Triagem" role="Enfermeiro(a)" professional={state.user.name} />
-    <Card title="Filtros de busca" description="A pesquisa ficará disponível com os registros concluídos.">
-      <fieldset className="clinical-fields" disabled aria-label="Filtros do histórico">
-        <FormGrid columns={4}>
-          <Field name="busca" type="search" label="Nome ou prontuário" />
-          <Field name="dataInicial" type="date" label="Data inicial" />
-          <Field name="dataFinal" type="date" label="Data final" />
-          <Field name="profissionalId" label="Profissional responsável" options={[]} />
+    <Card title="Filtros de busca" description="Pesquise as triagens concluídas por você."
+      action={<Button variant="outline" data-session-control disabled={!result} onClick={retry}>Atualizar</Button>}>
+      <ClinicalFilters onFilter={search} submitLabel="Pesquisar">
+        <FormGrid columns={3}>
+          <Field name="q" type="search" label="Nome ou prontuário" maxLength={120} />
+          <Field name="from" type="date" label="Conclusão a partir de" />
+          <Field name="to" type="date" label="Conclusão até" />
         </FormGrid>
-      </fieldset>
+      </ClinicalFilters>
+      {filterError && <p role="alert">{filterError}</p>}
     </Card>
     <Card className="clinical-list">
-      <ClinicalTable label="Registros de triagem" columns={['Paciente', 'Data da triagem', 'Profissional responsável', 'Direcionamento interno']} size="history"
-        emptyTitle="Histórico de triagens concluídas indisponível"
-        description="Acesse a fila para retomar uma triagem em andamento." />
-      <Button variant="outline" to={nursingPaths.queue}>Acessar fila de triagem</Button>
+      {!data ? <TriageReadStatus result={result} retry={retry} /> : <>
+        <ClinicalTable label="Registros de triagem" size="history"
+          columns={['Paciente', 'Prontuário', 'Início', 'Conclusão', 'Responsável', 'Situação da triagem', 'Ação']}
+          rows={data.items.map(item => ({ id: item.id, cells: [
+            item.patientName, item.recordNumber, displayAttendanceTime(item.startedAt), displayAttendanceTime(item.finalizedAt),
+            item.professionalName, 'Concluída', <CompletedTriageLink id={item.id} />,
+          ] }))} emptyTitle="Nenhuma triagem concluída encontrada" />
+        <AttendancePagination page={data.page} limit={data.limit} total={data.total} label="Paginação do histórico de triagens"
+          onPage={page => setFilters({ ...filters, page })} />
+      </>}
     </Card>
   </>;
 }

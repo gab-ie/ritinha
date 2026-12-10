@@ -390,6 +390,14 @@ Em `rita_test`, registre uma chegada sintética e inicie a ficha pela Enfermagem
 
 O teste `tests/integration/attendance-resume.browser.js` roda com `node` após build do frontend, com `RITA_CHROME_PATH` apontando para o Chrome e `RITA_BROWSER_DIST` opcional para escolher o diretório do build. Ele cria um esquema descartável em `rita_test` e verifica a atualização da Recepção e o ciclo da ficha clínica.
 
+#### Histórico e visão geral da Enfermagem
+
+`GET /api/triages/history` aceita `q`, `from`, `to`, `page` e `limit`. A busca compara parte do nome completo ou social, ou o número exato do prontuário. `from` e `to` são datas civis opcionais em `AAAA-MM-DD`. A consulta inclui o início do primeiro dia e exclui a meia-noite do dia seguinte ao fim, em `America/Sao_Paulo`. O limite padrão é 20, o máximo é 50 e a ordem é por `finalized_at` e UUID decrescentes. A resposta contém `page`, `limit`, `total` e `items`. Cada item apresenta UUID da triagem, nome de exibição, prontuário, responsável, início, conclusão e estado `concluida`. O histórico filtra pelo autor autenticado e pelo horário de conclusão da ficha, independentemente de mudanças futuras no estado do atendimento.
+
+`GET /api/triages/overview` retorna `operationalDate`, `awaiting`, `inTriage`, `completedToday` e `recentCompletions`. Os três totais são coletivos. Os dois primeiros incluem atendimentos ativos de dias anteriores. O total diário usa `finalized_at` no dia operacional de São Paulo. A atividade recente lista até oito conclusões do próprio profissional, com UUID da ficha, nome de exibição e horário. A ficha continua disponível pelo endpoint clínico existente, com autorização por autoria e exibição somente para leitura quando concluída.
+
+As duas consultas revalidam a sessão e as permissões na transação. As projeções da listagem e do painel excluem conteúdo clínico e usam as permissões de banco existentes. As telas refazem a leitura ao entrar, após revalidação bem-sucedida na volta à aba e mediante atualização manual. O teste no Chrome cobre a finalização em outra sessão, a atualização automática do painel e do histórico e a reabertura da ficha em leitura.
+
 Categoria e destino são escolhas independentes. O bloqueio operacional recusa a conclusão se a categoria for Vermelho ou se o destino informado for Emergência, com `422 TRIAGE_DESTINATION_UNSUPPORTED`. A ficha em andamento conserva os dois valores declarados. Os nomes das categorias seguem a tabela 1 da nota técnica. Para um futuro fluxo de emergência, a instituição deve definir o destino próprio, as permissões e as equipes que recebem o encaminhamento. [Nota Técnica GBCR nº 02/2026, tabela 1](https://www.gbcr.org.br/wp-content/uploads/2026/12/GBCR_NotaTecnica_TemposAssistenciais-02-2026.pdf#page=2)
 
 ## Dependências

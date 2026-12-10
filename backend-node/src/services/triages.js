@@ -5,6 +5,7 @@ const { AttendanceError, acceptFields, attendanceNotFound, attendanceSearch, aut
     identifier, pagination, uuid } = require('./attendances');
 const { clinicalFields, riskFields, choices, columnName, validateVersion, clinicalChanges,
     validateClinicalRelations } = require('./triage-fields');
+const { listTriageHistory, nursingOverview } = require('./triage-reads');
 
 const permissions = {
     identification: 'pacientes.identificacao.consultar', queue: 'triagens.fila.consultar',
@@ -130,11 +131,27 @@ async function startTriage({ User, Attendance, Triage }, auth, input) {
 
 async function readClinicalTriage({ User, Triage }, auth, id) {
     validateTriageId(id);
+    return readAuthorizedTriage(User, auth, [permissions.read],
+        (actor, transaction) => getTriage(Triage, id, actor, transaction, true));
+}
+
+function readAuthorizedTriage(User, auth, required, read) {
     const actorId = auth.user.id;
     return accountTransaction(User, [actorId], ['id', 'role', 'is_active'], async ([actor], transaction) => {
-        await authorizeActor(actor, auth, transaction, [permissions.identification, permissions.read]);
-        return getTriage(Triage, id, actorId, transaction, true);
+        await authorizeActor(actor, auth, transaction, [permissions.identification, ...required]);
+        return read(actorId, transaction);
     });
+}
+
+function readTriageHistory({ User, Triage }, auth, input) {
+    strictFields(input, ['q', 'from', 'to', 'page', 'limit']);
+    return readAuthorizedTriage(User, auth, [permissions.read],
+        (actor, transaction) => listTriageHistory(Triage, actor, input, transaction));
+}
+
+function readNursingOverview({ User, Triage }, auth) {
+    return readAuthorizedTriage(User, auth, [permissions.queue, permissions.read],
+        (actor, transaction) => nursingOverview(Triage, actor, transaction));
 }
 
 async function writeTriage({ User, Attendance, Triage }, auth, id, body, finalize = false) {
@@ -204,4 +221,5 @@ async function writeTriage({ User, Attendance, Triage }, auth, id, body, finaliz
     });
 }
 
-module.exports = { permissions, strictFields, listQueue, getTriage, startTriage, readClinicalTriage, writeTriage };
+module.exports = { permissions, strictFields, listQueue, getTriage, startTriage, readClinicalTriage, writeTriage,
+    readTriageHistory, readNursingOverview };
