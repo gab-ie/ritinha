@@ -1,7 +1,8 @@
 import Login from '../pages/Login';
 import { ReceptionAttendance, ReceptionOverview, ReceptionQueue } from '../pages/Reception';
 import { PatientDetails, PatientEdit, PatientList, PatientRegistration } from '../pages/ReceptionPatients';
-import { NursingOverview, TriageQueue, TriageForm, TriageHistory } from '../pages/Nursing';
+import { NursingOverview, TriageForm, TriageHistory } from '../pages/Nursing';
+import { TriageQueue } from '../pages/TriageQueue';
 import { MedicalOverview, MedicalQueue, MedicalHistory } from '../pages/Medical';
 import { MedicalRecord } from '../pages/MedicalRecord';
 import { AdminOverview, AdminList, Reports } from '../pages/Admin';

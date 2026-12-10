@@ -314,3 +314,36 @@ test('visão geral e histórico vazio são consultados sem renovar a sessão; in
     assert.equal(options.headers['X-CSRF-Token'], undefined);
   }
 });
+
+test('fila e ficha usam leituras canceláveis sem renovar sessão e início envia somente o atendimento com CSRF', async (t) => {
+  const { api, controller } = fixture();
+  api.triages = authApi.triages;
+  const activity = t.mock.method(api, 'activity', async () => assert.fail('Consultas não renovam a sessão.'));
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (options.signal.aborted) throw options.signal.reason;
+    if (url.endsWith('/revogada')) return Response.json({ error: { code: 'SESSION_REQUIRED' } }, { status: 401 });
+    return Response.json({ id: 'triagem-sintetica' });
+  });
+  await controller.check();
+  const query = '/queue?' + new URLSearchParams({ q: 'Pessoa sintética', page: 2 });
+  const abort = new AbortController();
+  abort.abort();
+  await assert.rejects(controller.requestTriages(query, { signal: abort.signal }), { name: 'AbortError' });
+  await controller.requestTriages(query);
+  await controller.requestTriages('/triagem-sintetica');
+  const body = { attendanceId: 'atendimento-sintetico' };
+  assert.deepEqual(await controller.requestTriages('', { method: 'POST', body }), { id: 'triagem-sintetica' });
+  const [, read, detail, write] = fetch.mock.calls.map(call => call.arguments);
+  assert.equal(read[0], '/api/triages' + query);
+  assert.equal(detail[0], '/api/triages/triagem-sintetica');
+  for (const [, options] of [read, detail]) {
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.headers['X-CSRF-Token'], undefined);
+  }
+  assert.equal(write[0], '/api/triages');
+  assert.equal(write[1].headers['X-CSRF-Token'], 'a'.repeat(43));
+  assert.deepEqual(JSON.parse(write[1].body), body);
+  assert.equal(activity.mock.callCount(), 0);
+  await assert.rejects(controller.requestTriages('/revogada'), { status: 401, code: 'SESSION_REQUIRED' });
+  assert.equal(snapshot(controller).status, 'unauthenticated');
+});

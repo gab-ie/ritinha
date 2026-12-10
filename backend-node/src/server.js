@@ -9,6 +9,8 @@ const { createAttendancesRouter } = require('./http/attendances');
 const { defineUser } = require('./models/user');
 const { definePatient } = require('./models/patient');
 const { defineAttendance } = require('./models/attendance');
+const { defineTriage } = require('./models/triage');
+const { createTriagesRouter } = require('./http/triages');
 const { createSessions, SessionStoreError } = require('./services/sessions');
 
 function start() {
@@ -40,8 +42,10 @@ function start() {
                 });
                 await assertDatabaseIdentity(database, target);
                 const Patient = definePatient(database);
+                const User = defineUser(database);
+                const Attendance = defineAttendance(database, Patient);
                 return {
-                    User: defineUser(database), Patient, Attendance: defineAttendance(database, Patient),
+                    User, Patient, Attendance, Triage: defineTriage(database, Attendance, User),
                     sessions: createSessions(database, authConfig)
                 };
             } catch (error) {
@@ -57,7 +61,8 @@ function start() {
     }
 
     const http = { config: authConfig, getAuthContext };
-    const app = createApp(createAuthRouter(http), createUsersRouter(http), createPatientsRouter(http), createAttendancesRouter(http));
+    const app = createApp(createAuthRouter(http), createUsersRouter(http), createPatientsRouter(http),
+        createAttendancesRouter(http), createTriagesRouter(http));
     const signals = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
     const stop = () => server.close();
     const server = app.listen(config.port, config.host, (error) => {

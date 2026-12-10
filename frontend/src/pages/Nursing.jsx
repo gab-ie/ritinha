@@ -1,62 +1,33 @@
 import { useParams } from 'react-router';
-import { Button, Card, Empty, Field, FormGrid, Glyph, SectionBlock, Shortcut } from '../components/UI';
+import { Button, Card, Field, FormGrid, SectionBlock, Shortcut } from '../components/UI';
 import {
-  ClinicalField, ClinicalFilters, ClinicalHeading, ClinicalRecordLink, ClinicalRecordUnavailable,
+  ClinicalField, ClinicalHeading, ClinicalRecordUnavailable,
   ClinicalSection, ClinicalStats, ClinicalSummary, ClinicalTable,
 } from '../components/ClinicalUI';
 import { nursingPaths, triageDestinations } from '../config/navigation';
+import { useAuth } from '../auth/context';
+import { useApiRead } from './useAttendanceRead';
+import { TriageReadStatus } from './TriageQueue';
+import { attendanceStatuses, displayAttendanceTime } from '../config/attendances';
+import { displayBirthDate } from './patient-fields';
 import '../styles/clinical.css';
 
-const overviewStats = [
-  ['aguardando', 'Pacientes aguardando triagem'],
-  ['emTriagem', 'Triagens em andamento'],
-  ['concluidas', 'Triagens concluídas hoje'],
-];
-const activityStats = [
-  ['entradas', 'Entradas no setor'], ['iniciadas', 'Triagens iniciadas'], ['encaminhamentos', 'Encaminhamentos'],
-  ['espera', 'Média de espera'], ['atendimentosConcluidos', 'Atendimentos concluídos'], ['equipe', 'Equipe em atuação'],
-];
-const shiftStats = [
-  ['aguardando', 'Aguardando triagem'], ['emTriagem', 'Em triagem'], overviewStats[2],
-];
+const overviewStats = [['awaiting', 'Pacientes aguardando triagem'], ['inTriage', 'Triagens em andamento']];
 
-export function NursingOverview({ indicadores, profissional }) {
+export function NursingOverview() {
+  const { state, requestTriages } = useAuth();
+  const { result, retry } = useApiRead(requestTriages, '/queue?limit=1');
   return <>
-    <ClinicalHeading title="Visão Geral" description={`Enfermeiro(a) • ${profissional || '—'}`} role="Enfermeiro(a)" professional={profissional} />
-    <ClinicalSection title="Bom dia! Confira as atividades da enfermagem hoje."
-      description="Acompanhe o resumo do setor, acesse as principais funcionalidades e monitore a movimentação do dia sem sair da visão geral.">
-      <ClinicalStats items={overviewStats} values={indicadores} />
-    </ClinicalSection>
-    <ClinicalSection title="Atividades da Enfermagem" description="Resumo visual da movimentação do setor durante o dia.">
-      <Card><ClinicalStats items={activityStats} values={indicadores} compact /></Card>
+    <ClinicalHeading title="Visão Geral" role="Enfermeiro(a)" professional={state.user.name} />
+    <ClinicalSection title="Atividades da Enfermagem" description="Atendimentos ativos no setor."
+      action={<Button variant="outline" data-session-control disabled={!result} onClick={retry}>Atualizar</Button>}>
+      {result?.data ? <ClinicalStats items={overviewStats} values={result.data} /> : <TriageReadStatus result={result} retry={retry} />}
     </ClinicalSection>
     <ClinicalSection title="Acesso rápido" description="Atalhos para as principais funcionalidades do setor.">
       <div className="shortcut-grid">
         <Shortcut title="Acessar fila de triagem" text="Gerenciar pacientes aguardando atendimento." icon="users" to={nursingPaths.queue} ctaVariant="primary" />
-        <Shortcut title="Consultar registros de triagem" text="Acompanhar histórico e evolução dos pacientes." icon="file-text" to={nursingPaths.history} cta="Consultar" ctaVariant="outline" />
-        <Shortcut title="Visualizar pacientes aguardando atendimento" text="Verificar demanda pendente do setor." icon="users" to={nursingPaths.queue} ctaVariant="primary" />
+        <Shortcut title="Registros de triagem" text="Consultar a disponibilidade do histórico de triagens concluídas." icon="file-text" to={nursingPaths.history} cta="Abrir" ctaVariant="outline" />
       </div>
-    </ClinicalSection>
-    <ClinicalSection title="Últimas atividades" description="Registros recentes da equipe de enfermagem.">
-      <Card><Empty icon={null} title="Nenhuma atividade registrada" description="Os registros recentes serão exibidos aqui." /></Card>
-    </ClinicalSection>
-  </>;
-}
-
-export function TriageQueue({ atendimentos = [], indicadores, profissional }) {
-  return <>
-    <ClinicalHeading title="Painel de Enfermagem" description={`Enfermeiro(a) • ${profissional || '—'}`} role="Enfermeiro(a)" professional={profissional} />
-    <ClinicalStats items={shiftStats} values={indicadores} />
-    <ClinicalSection title="Fila de triagem" description="Classificação de risco realizada e registrada pelo profissional de enfermagem."
-      action={<span className="clinical-badge"><Glyph name="shield-check" size={16} /> Acesso restrito</span>}>
-      <Card className="clinical-list">
-        <ClinicalTable label="Fila de triagem" columns={['Nome do paciente', 'Horário de chegada', 'Etapa', 'Ação']} size="large"
-          rows={atendimentos.map(item => ({ id: item.id, cells: [
-            item.nomePaciente, item.horaChegada, item.etapa,
-            <ClinicalRecordLink path={nursingPaths.form} id={item.id}>Abrir ficha de triagem</ClinicalRecordLink>,
-          ] }))}
-          emptyTitle="Nenhum paciente na fila de triagem" description="Os pacientes encaminhados à enfermagem serão exibidos aqui." />
-      </Card>
     </ClinicalSection>
   </>;
 }
@@ -72,36 +43,37 @@ const measurements = [
   ['glicemiaCapilar', 'Glicemia capilar', 'mg/dL'],
 ];
 
-export function TriageForm({ atendimento, readOnly = false, classificacoes = [] }) {
-  const { atendimentoId } = useParams();
+export function TriageForm({ readOnly = false }) {
+  const { triageId } = useParams();
   const back = readOnly ? nursingPaths.history : nursingPaths.queue;
   const backLabel = readOnly ? 'Voltar aos registros de triagem' : 'Retornar à fila de triagem';
+  if (!triageId) return <ClinicalRecordUnavailable title="Ficha de Triagem" back={back} backLabel={backLabel} />;
+  return <TriageRecord key={triageId} id={triageId} back={back} backLabel={backLabel} />;
+}
 
-  if (atendimentoId !== undefined &&
-    (!atendimentoId.trim() || atendimento?.id == null || String(atendimento.id) !== atendimentoId || (readOnly && !atendimento.triagem))) {
-    return <ClinicalRecordUnavailable title="Ficha de Triagem" back={back} backLabel={backLabel} selected={Boolean(atendimentoId.trim())} />;
-  }
+function TriageRecord({ id, back, backLabel }) {
+  const { requestTriages } = useAuth();
+  const { result, retry } = useApiRead(requestTriages, '/' + encodeURIComponent(id));
+  const record = result?.data;
+  const heading = <ClinicalHeading title="Ficha de Triagem"
+    action={<Button to={back} icon="arrow-left" variant="outline">{backLabel}</Button>} />;
+  if (!record) return <>{heading}<Card><TriageReadStatus result={result} retry={retry} /></Card></>;
 
-  const record = atendimentoId ? atendimento : undefined;
-  const { paciente, triagem, dataChegada, horaChegada } = record ?? {};
-  const professional = triagem?.profissional;
-  const field = (name, label, props) => <ClinicalField key={name} name={name} label={label} value={triagem?.[name]} readOnly={readOnly} {...props} />;
-  const backLink = <Button to={back} icon="arrow-left" variant={readOnly ? 'outline' : 'primary'}>{backLabel}</Button>;
-  const Form = record && !readOnly ? 'form' : 'div';
-  const destinationLabel = triageDestinations.find(option => option.value === triagem?.destino)?.label;
-
+  const { attendance } = record;
+  const { patient } = attendance;
+  const field = (name, label, props) => <ClinicalField key={name} name={name} label={label} disabled {...props} />;
   return <>
-    <ClinicalHeading title="Ficha de Triagem" role="Enfermeiro(a) responsável" professional={professional}
-      description={readOnly ? `Atendimento ${atendimentoId} • Somente leitura` : `Enfermeiro(a) responsável • ${professional || '—'}`} />
-    <Card className="clinical-patient" title={`Paciente: ${paciente?.nomeCompleto || '—'}`}
-      description={record ? `Atendimento ${atendimentoId}` : 'Paciente não selecionado'} action={backLink} />
-    <Form className="clinical-form clinical-form--triage" onSubmit={Form === 'form' ? event => event.preventDefault() : undefined}>
-      <fieldset className="clinical-fields" disabled={!record || readOnly} aria-label="Dados da triagem">
+    {heading}
+    <Card className="clinical-patient" title={patient.socialName || patient.fullName}
+      description={`Prontuário ${patient.recordNumber} · ${attendanceStatuses[attendance.status]}`} />
+    <div className="clinical-form clinical-form--triage">
+      <p className="helper-banner">Triagem iniciada. O preenchimento clínico e a finalização estarão disponíveis em uma próxima etapa.</p>
+      <fieldset className="clinical-fields" disabled aria-label="Dados da triagem">
         <SectionBlock number="1" title="Identificação do paciente" subtitle="Dados existentes no cadastro.">
           <ClinicalSummary fields={[
-            ['Nome completo', paciente?.nomeCompleto], ['Prontuário', paciente?.prontuario],
-            ['Data de nascimento / idade', paciente?.nascimentoIdade], ['Identificador', paciente?.identificador],
-            ['Data de chegada', dataChegada], ['Horário de chegada', horaChegada],
+            ['Nome completo', patient.fullName], ...(patient.socialName ? [['Nome social', patient.socialName]] : []),
+            ['Prontuário', patient.recordNumber], ['Data de nascimento', displayBirthDate(patient.birthDate)],
+            ['Chegada', displayAttendanceTime(attendance.arrivedAt)], ['Situação', attendanceStatuses[attendance.status]],
           ]} />
         </SectionBlock>
         <SectionBlock number="2" title="Motivo do atendimento" subtitle="Queixa principal, relato subjetivo e observações do profissional.">
@@ -123,58 +95,46 @@ export function TriageForm({ atendimento, readOnly = false, classificacoes = [] 
         <SectionBlock number="4" title="Classificação de risco/vulnerabilidade" subtitle="Decisão registrada pelo profissional, conforme o protocolo institucional.">
           {field('protocoloInstitucional', 'Protocolo institucional utilizado', { placeholder: 'Protocolo de classificação adotado pela unidade.', disabled: true })}
           {field('classificacaoRiscoId', 'Classificação feita pelo profissional', {
-            options: classificacoes, disabled: !classificacoes.length, placeholder: 'Selecionar classificação conforme protocolo configurado',
-            ...(readOnly ? { value: triagem?.classificacaoRisco } : {}),
+            options: [], placeholder: 'Classificação indisponível nesta etapa',
           })}
           {field('observacoesClassificacao', 'Observações complementares', { multi: true, placeholder: 'Justificar a decisão profissional com base nos achados clínicos e no protocolo.' })}
         </SectionBlock>
         <SectionBlock number="5" title="Direcionamento interno" subtitle="Definição do fluxo de atendimento após a triagem.">
-          {field('destino', 'Destino', { options: triageDestinations, placeholder: 'Selecionar destino interno', ...(readOnly ? { value: destinationLabel } : {}) })}
-          <h3 className="clinical-subhead">Comportamento previsto do fluxo</h3>
-          <ul className="clinical-flow-note">
-            <li><strong>Sala de espera</strong> disponibiliza o paciente na fila médica para atendimento sequencial.</li>
-            <li><strong>Emergência / sala de choque</strong> sinaliza atendimento imediato, independentemente da classificação de risco.</li>
-          </ul>
+          {field('destino', 'Destino', { options: triageDestinations, placeholder: 'Selecionar destino interno' })}
         </SectionBlock>
         <SectionBlock number="6" title="Responsável e finalização" subtitle="Registro profissional e estado da ficha.">
           <ClinicalSummary fields={[
-            ['Profissional responsável', professional], ['Data/hora do registro', triagem?.dataHoraRegistro],
-            ['Data/hora da finalização', triagem?.dataHoraFinalizacao ?? (readOnly ? undefined : 'Não finalizada')],
+            ['Profissional responsável', record.professionalName], ['Início', displayAttendanceTime(record.startedAt)],
           ]} />
-          {!readOnly && <div className="clinical-action-row">
+          <div className="clinical-action-row">
             <Button variant="outline" disabled>Salvar rascunho</Button>
             <Button disabled>Finalizar triagem</Button>
-            <p><strong>Após finalizar</strong><br />O registro ficará disponível no histórico de atendimento do paciente.</p>
-          </div>}
+          </div>
         </SectionBlock>
       </fieldset>
-    </Form>
+    </div>
   </>;
 }
 
-export function TriageHistory({ registros = [], total, profissionais = [], profissional, onFilter }) {
+export function TriageHistory() {
+  const { state } = useAuth();
   return <>
-    <ClinicalHeading title="Registros de Triagem" description="Consulte as avaliações realizadas pela equipe de enfermagem."
-      role="Enfermeiro(a)" professional={profissional} />
-    <Card title="Filtros de busca" description="Localize registros anteriores por paciente, período, profissional ou identificador.">
-      <ClinicalFilters onFilter={onFilter} submitLabel="Filtrar" summary={`Registros encontrados: ${total ?? '—'}`}>
+    <ClinicalHeading title="Registros de Triagem" role="Enfermeiro(a)" professional={state.user.name} />
+    <Card title="Filtros de busca" description="A pesquisa ficará disponível com os registros concluídos.">
+      <fieldset className="clinical-fields" disabled aria-label="Filtros do histórico">
         <FormGrid columns={4}>
-          <Field name="busca" type="search" label="Nome do paciente ou identificador" placeholder="Buscar paciente ou identificador" />
+          <Field name="busca" type="search" label="Nome ou prontuário" />
           <Field name="dataInicial" type="date" label="Data inicial" />
           <Field name="dataFinal" type="date" label="Data final" />
-          <Field name="profissionalId" label="Profissional responsável" options={profissionais} placeholder="Todos os profissionais" disabled={!profissionais.length} />
+          <Field name="profissionalId" label="Profissional responsável" options={[]} />
         </FormGrid>
-      </ClinicalFilters>
+      </fieldset>
     </Card>
     <Card className="clinical-list">
-      <ClinicalTable label="Registros de triagem" columns={['Paciente', 'Data da triagem', 'Horário', 'Profissional responsável', 'Direcionamento interno', 'Ação']} size="history"
-        rows={registros.map(item => ({ id: item.atendimentoId, cells: [
-          item.nomePaciente, item.dataTriagem, item.horaTriagem, item.profissional,
-          triageDestinations.find(option => option.value === item.destino)?.label,
-          <ClinicalRecordLink path={nursingPaths.record} id={item.atendimentoId}>Ver registro</ClinicalRecordLink>,
-        ] }))}
-        emptyTitle="Nenhum registro encontrado" description="Os registros de triagem serão exibidos aqui." />
+      <ClinicalTable label="Registros de triagem" columns={['Paciente', 'Data da triagem', 'Profissional responsável', 'Direcionamento interno']} size="history"
+        emptyTitle="Histórico de triagens concluídas indisponível"
+        description="Acesse a fila para retomar uma triagem em andamento." />
+      <Button variant="outline" to={nursingPaths.queue}>Acessar fila de triagem</Button>
     </Card>
-    <p className="clinical-muted">{registros.length ? `${registros.length} registro(s) nesta página` : 'Nenhum registro'}</p>
   </>;
 }

@@ -38,4 +38,5 @@ export const authApi = {
   users: (path, options) => request(`/api/users${path}`, options),
   patients: (path, options) => request(`/api/patients${path}`, options),
   attendances: (path, options) => request(`/api/attendances${path}`, options),
+  triages: (path, options) => request(`/api/triages${path}`, options),
 };

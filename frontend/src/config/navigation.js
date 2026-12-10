@@ -61,9 +61,9 @@ export const receptionPaths = {
 export const nursingPaths = {
   overview: sectors.enfermagem.start,
   queue: '/enfermagem/fila',
-  form: '/enfermagem/ficha/:atendimentoId?',
+  form: '/enfermagem/ficha/:triageId?',
   history: '/enfermagem/registros',
-  record: '/enfermagem/registros/:atendimentoId',
+  record: '/enfermagem/registros/:triageId',
 };
 
 export const medicalPaths = {

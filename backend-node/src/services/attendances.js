@@ -27,9 +27,9 @@ class AttendanceError extends Error {
     }
 }
 
-function acceptFields(input, allowed) {
+function acceptFields(input, allowed, code = 'ATTENDANCE_FIELDS_NOT_ALLOWED') {
     if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !allowed.includes(key))) {
-        throw new AttendanceError(400, 'ATTENDANCE_FIELDS_NOT_ALLOWED', 'A requisição contém campos não permitidos.');
+        throw new AttendanceError(400, code, 'A requisição contém campos não permitidos.');
     }
 }
 
@@ -53,28 +53,29 @@ function pagination(value, fallback, max) {
     return Number(value);
 }
 
+function attendanceSearch(q) {
+    if (q === undefined) return {};
+    if (typeof q !== 'string' || !q.isWellFormed() || /[\p{Cc}\u2028\u2029]/u.test(q) || [...q.trim()].length > 120) {
+        throw new AttendanceError(422, 'INVALID_ATTENDANCE_SEARCH', 'Termo de pesquisa inválido.');
+    }
+    const term = q.trim();
+    return term ? { pattern: '%' + term.replace(/[\\%_]/g, '\\$&') + '%', record: term } : {};
+}
+
 async function listAttendances(Attendance, input) {
     acceptFields(input, ['q', 'status', 'patientId', 'page', 'limit']);
     const page = pagination(input.page, 1, 10000);
     const limit = pagination(input.limit, 20, 50);
     const where = {};
-    let bind;
     if (input.patientId !== undefined) where.patientId = identifier(input.patientId, true);
     if (input.status !== undefined) {
         if (!statuses.includes(input.status)) throw new AttendanceError(422, 'INVALID_ATTENDANCE_STATUS', 'Situação inválida.');
         where.status = input.status;
     }
-    if (input.q !== undefined) {
-        if (typeof input.q !== 'string' || !input.q.isWellFormed() || /[\p{Cc}\u2028\u2029]/u.test(input.q)
-            || [...input.q.trim()].length > 120) {
-            throw new AttendanceError(422, 'INVALID_ATTENDANCE_SEARCH', 'Termo de pesquisa inválido.');
-        }
-        const term = input.q.trim();
-        if (term) {
-            bind = { pattern: '%' + term.replace(/[\\%_]/g, '\\$&') + '%', record: term };
-            where[Op.and] = literal('("patient"."full_name" ILIKE $pattern OR "patient"."social_name" ILIKE $pattern '
-                + 'OR "patient"."record_number"::text = $record)');
-        }
+    const bind = attendanceSearch(input.q);
+    if (bind.pattern) {
+        where[Op.and] = literal('("patient"."full_name" ILIKE $pattern OR "patient"."social_name" ILIKE $pattern '
+            + 'OR "patient"."record_number"::text = $record)');
     }
     const { rows, count } = await Attendance.findAndCountAll({
         ...projection, where, bind, order: [['arrivedAt', 'DESC'], ['id', 'DESC']], offset: (page - 1) * limit, limit
@@ -86,6 +87,16 @@ async function getAttendance(Attendance, id, transaction) {
     const attendance = await Attendance.findByPk(identifier(id), { ...projection, transaction });
     if (!attendance) throw attendanceNotFound();
     return attendance;
+}
+
+async function authorizeActor(actor, auth, transaction, required) {
+    const session = actor?.is_active && await auth.sessions.find(auth.secret, transaction, { lock: true });
+    if (session?.user_id !== auth.user.id) {
+        throw new AttendanceError(401, 'SESSION_REQUIRED', 'Autentique-se novamente para continuar.');
+    }
+    if (!required.every(permission => hasPermission(actor.role, permission))) {
+        throw new AttendanceError(403, 'PERMISSION_DENIED', 'Você não tem permissão para esta operação.');
+    }
 }
 
 async function writeAttendance(User, Attendance, auth, input, id) {
@@ -106,13 +117,7 @@ async function writeAttendance(User, Attendance, auth, input, id) {
 
     try {
         return await accountTransaction(User, [actorId], ['id', 'role', 'is_active'], async ([actor], transaction) => {
-            const session = actor?.is_active && await auth.sessions.find(auth.secret, transaction, { lock: true });
-            if (session?.user_id !== actorId) {
-                throw new AttendanceError(401, 'SESSION_REQUIRED', 'Autentique-se novamente para continuar.');
-            }
-            if (!hasPermission(actor.role, permission)) {
-                throw new AttendanceError(403, 'PERMISSION_DENIED', 'Você não tem permissão para esta operação.');
-            }
+            await authorizeActor(actor, auth, transaction, [permission]);
 
             let attendanceId = target;
             if (creating) {
@@ -152,4 +157,5 @@ async function writeAttendance(User, Attendance, auth, input, id) {
     }
 }
 
-module.exports = { AttendanceError, permissions, listAttendances, getAttendance, writeAttendance };
+module.exports = { AttendanceError, permissions, listAttendances, getAttendance, writeAttendance,
+    acceptFields, attendanceSearch, attendanceNotFound, authorizeActor, identifier, pagination, uuid };
