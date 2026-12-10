@@ -24,6 +24,7 @@ const { hashPassword } = require('../../src/services/passwords');
 const { createSessions } = require('../../src/services/sessions');
 
 const migration = '20261210010000-create-consultations.js';
+const finalizationMigration = '20261210020000-finalize-consultations.js';
 const root = '/api/consultations';
 const sqlError = code => error => error.original?.code === code;
 
@@ -38,16 +39,17 @@ test('fluxo médico em esquema exclusivo de rita_test', async t => {
             const directory = join(__dirname, '../../migrations');
             const files = (await readdir(directory)).filter(name => name.endsWith('.js')).sort();
             assert.equal(files.indexOf(migration), 8);
+            assert.equal(files.indexOf(finalizationMigration), 9);
             for (const file of files.slice(0, 8)) await require(join(directory, file)).up({ context }, schema);
             await withApplicationDatabase('test', ({ sequelize }) =>
-                verify(t, schema, db, sequelize, require(join(directory, migration))));
+                verify(t, schema, db, sequelize, require(join(directory, migration)), require(join(directory, finalizationMigration))));
         } finally {
             await db.query('DROP SCHEMA ' + schema + ' CASCADE');
         }
     });
 });
 
-async function verify(t, schema, db, sequelize, ninth) {
+async function verify(t, schema, db, sequelize, ninth, tenth) {
     const User = defineUser(sequelize).schema(schema);
     const Patient = definePatient(sequelize).schema(schema);
     const Attendance = defineAttendance(sequelize, Patient);
@@ -83,6 +85,7 @@ async function verify(t, schema, db, sequelize, ninth) {
     const details = (id, headers) => get(root + '/' + id, headers);
     const update = (id, data, headers) => patch(root + '/' + id, data, headers);
     const queue = (query = '', headers) => get(root + '/queue' + query, headers);
+    const finish = (id, version, headers = medico) => post(root + '/' + id + '/finalize', { version }, headers);
 
     async function arrive(fullName, socialName) {
         const { body: patient } = await post('/api/patients', { fullName, socialName, birthDate: '2000-02-29',
@@ -114,6 +117,32 @@ async function verify(t, schema, db, sequelize, ninth) {
         assert.match(guard.body, /aguardando_consulta/);
         assert.doesNotMatch(guard.body, /em_consulta/);
         await ninth.up({ context: qi }, schema);
+    });
+
+    const legacy = await arrive('Pessoa com consulta da Entrega 6.1');
+    await complete(legacy.attendance.id);
+    const legacyId = await sequelize.transaction(async transaction => {
+        const bind = { attendance: legacy.attendance.id, actor: users.medico2.id };
+        const [created] = await sequelize.query(`INSERT INTO ${schema}.consultations (attendance_id, started_by)
+            VALUES ($attendance, $actor) RETURNING id`, { bind, transaction, type: QueryTypes.SELECT });
+        await sequelize.query(`UPDATE ${schema}.attendances SET status = 'em_consulta' WHERE id = $attendance`, { bind, transaction });
+        await sequelize.query(`UPDATE ${schema}.consultations SET reason = 'Motivo legado', management = 'Conduta legada',
+            requested_exams = 'Exame legado', icd10_code = 'Z00.0' WHERE id = $id`, { bind: { id: created.id }, transaction });
+        return created.id;
+    });
+    await t.test('décima migration é reversível antes do uso e preserva consulta, CID e exames legados', async () => {
+        await tenth.up({ context: qi }, schema);
+        await tenth.down({ context: qi }, schema);
+        await tenth.up({ context: qi }, schema);
+        const { body } = await details(legacyId, medico2).expect(200);
+        assert.equal(body.clinical.icd10Code, 'Z00.0');
+        assert.equal(body.clinical.requestedExams, 'Exame legado');
+        assert.equal(body.documents.examRequest.createdAt, null);
+        assert.equal(body.finalizedAt, null);
+        const { body: closed } = await finish(legacyId, body.version, medico2).expect(200);
+        assert.equal(closed.clinical.icd10Code, body.clinical.icd10Code);
+        assert.equal(closed.documents.examRequest.createdAt, null);
+        await assert.rejects(tenth.down({ context: qi }, schema), sqlError('23514'));
     });
 
     await t.test('fila mantém registros anteriores, pagina com desempate e exclui estados incompatíveis', async () => {
@@ -299,6 +328,159 @@ async function verify(t, schema, db, sequelize, ninth) {
         }
     });
 
+
+    await t.test('valida períodos, documentos opcionais e datas brasileiras sem alterar valores prévios', async () => {
+        const waiting = await arrive('Pessoa da finalização %_', 'Nome social conclusão');
+        const original = await complete(waiting.attendance.id);
+        const { body: created } = await start(waiting.attendance.id).expect(201);
+        const recordId = created.id;
+        await finish(recordId, 0).expect(422).expect(r => assert.equal(r.body.error.code, 'CONSULTATION_FINALIZATION_INCOMPLETE'));
+        await update(recordId, { version: 0, certificateFrom: '2028-02-29' }).expect(422);
+        await update(recordId, { version: 0, certificateFrom: '2028-02-29', certificateTo: '2028-02-28' }).expect(422);
+        await update(recordId, { version: 0, certificateFrom: '2029-02-29', certificateTo: '2029-03-01' }).expect(422);
+        await update(recordId, { version: 0, finalizedAt: '2028-02-29' }).expect(400);
+        await post(root + '/' + recordId + '/finalize', { version: 0, reason: 'Campo indevido' }, medico).expect(400);
+        const { body: draft } = await update(recordId, { version: 0, reason: ' Relato sintético com acentuação\nSegunda linha ',
+            management: 'Conduta sintética', requestedExams: 'Exames sintéticos', certificateFrom: '2028-02-29',
+            certificateTo: '2028-03-01', followUpDate: '2028-03-02' }).expect(200);
+        assert.equal(draft.clinical.reason, 'Relato sintético com acentuação\nSegunda linha');
+        assert.equal(draft.clinical.certificateFrom, '2028-02-29');
+        assert.equal(draft.clinical.icd10Code, null);
+        for (const document of Object.values(draft.documents)) {
+            assert.equal(document.authorId, users.medico.id);
+            assert.ok(Date.parse(document.createdAt) >= Date.parse(draft.startedAt));
+        }
+        const { body: saved } = await update(recordId, { version: 1, requestedExams: 'Exames sintéticos revisados' }).expect(200);
+        assert.deepEqual(saved.documents, draft.documents);
+
+        for (const headers of [recepcao, enfermagem, admin]) {
+            await get(root + '/history', headers).expect(403);
+            await get(root + '/overview', headers).expect(403);
+            await finish(recordId, 2, headers).expect(403);
+        }
+        await finish(recordId, 2, medico2).expect(404);
+        await finish(recordId, 2).unset('X-CSRF-Token').expect(403);
+        const overview = async () => (await get('/api/attendances/overview', recepcao).expect(200)).body.counts;
+        const before = await overview();
+        const parallel = await login('medico');
+        const responses = await Promise.all([finish(recordId, 2), finish(recordId, 2, parallel)]);
+        assert.deepEqual(responses.map(response => response.status), [200, 200]);
+        const closed = responses[0].body;
+        assert.deepEqual(responses[1].body, closed);
+        assert.equal(closed.finalizedBy, users.medico.id);
+        assert.equal(closed.version, 3);
+        assert.equal(closed.attendance.status, 'finalizado');
+        assert.deepEqual(closed.documents, saved.documents);
+        await finish(recordId, 0).expect(409);
+        await update(recordId, { version: 3, reason: null }).expect(409);
+        await details(recordId, medico2).expect(404);
+        await details(recordId, parallel).expect(200).expect(closed);
+        const [attendance] = await select(`SELECT finalized_at FROM ${schema}.attendances WHERE id = $id`, { id: waiting.attendance.id });
+        assert.equal(attendance.finalized_at.toISOString(), closed.finalizedAt);
+        const log = (await events(recordId)).filter(event => event.operation === 'consultation_finalized');
+        assert.equal(log.length, 1);
+        assert.equal(log[0].actor_id, users.medico.id);
+        assert.deepEqual(log[0].changed_fields, ['finalized_by', 'finalized_at']);
+        assert.equal(log[0].previous_status, 'em_consulta');
+        assert.equal(log[0].next_status, 'finalizado');
+        assert.ok(log[0].occurred_at >= new Date(closed.finalizedAt));
+        await assert.rejects(sequelize.query(`UPDATE ${schema}.consultations SET certificate_to = NULL WHERE id = $id`,
+            { bind: { id: recordId } }), sqlError('23514'));
+        await assert.rejects(sequelize.query(`UPDATE ${schema}.attendances SET status = 'em_consulta' WHERE id = $id`,
+            { bind: { id: waiting.attendance.id } }), sqlError('23514'));
+
+        assert.equal((await queue('?q=Nome%20social%20conclus%C3%A3o').expect(200)).body.total, 0);
+        const after = await overview();
+        assert.equal(after.inProgress, before.inProgress - 1);
+        assert.equal(after.finalized, before.finalized + 1);
+        await get('/api/attendances/' + waiting.attendance.id, recepcao).expect(200).expect(r => assert.equal(r.body.status, 'finalizado'));
+        const { body: nurseHistory } = await get('/api/triages/history?q=Nome%20social%20conclus%C3%A3o', enfermagem).expect(200);
+        assert.equal(nurseHistory.items[0].id, original.id);
+        const { body: triageRecord } = await get('/api/triages/' + original.id + '/clinical', enfermagem).expect(200);
+        assert.deepEqual(triageRecord.clinical, original.clinical);
+        assert.equal(triageRecord.finalizedBy, original.finalizedBy);
+        await post('/api/attendances', { patientId: waiting.patient.id }, recepcao).expect(201);
+
+        const { body: dashboard } = await get(root + '/overview').expect(200);
+        assert.equal(dashboard.recentCompletions[0].id, recordId);
+        assert.ok(dashboard.completedToday >= 1);
+        const { body: others } = await get(root + '/overview', medico2).expect(200);
+        assert.equal(others.completedToday, dashboard.completedToday);
+        assert.ok(!others.recentCompletions.some(item => item.id === recordId));
+
+        const day = dashboard.operationalDate;
+        const [bounds] = await select(`SELECT (($day::date + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo') AS next,
+            ($day::date::timestamp AT TIME ZONE 'America/Sao_Paulo') AS start`, { day });
+        const { medicalOverview } = require('../../src/services/consultation-reads');
+        const viewAt = time => medicalOverview(sequelize, schema, users.medico.id, 'false', undefined, time);
+        assert.equal((await viewAt(bounds.start)).completedToday, dashboard.completedToday);
+        assert.equal((await viewAt(bounds.next)).completedToday, 0);
+
+        for (const q of ['Nome social', '%_', waiting.patient.recordNumber]) {
+            const { body } = await get(root + '/history?' + new URLSearchParams({ q, from: day, to: day, limit: '1' })).expect(200);
+            assert.equal(body.items[0].id, recordId);
+            assert.equal(body.items[0].status, 'finalizado');
+            assert.ok(!('clinical' in body.items[0]) && !('documents' in body.items[0]));
+        }
+        const { body: paged } = await get(root + '/history?q=Nome%20social%20conclus&page=2&limit=1').expect(200);
+        assert.deepEqual(paged.items, []);
+        const { body: denied } = await get(root + '/history?q=Nome%20social%20conclus', medico2).expect(200);
+        assert.equal(denied.total, 0);
+        const { body: excluded } = await get(root + '/history?to=2000-01-01').expect(200);
+        assert.equal(excluded.total, 0);
+        for (const params of ['?from=2029-02-29', '?from=2028-03-01&to=2028-02-29']) await get(root + '/history' + params).expect(422);
+        await get(root + '/history?limit=51').expect(400);
+    });
+
+    await t.test('finalização disputa versão com salvamento e reverte integralmente quando a auditoria falha', async () => {
+        const waiting = await arrive('Pessoa encerramento e gravação concorrentes');
+        await complete(waiting.attendance.id);
+        const { body: created } = await start(waiting.attendance.id).expect(201);
+        const recordId = created.id;
+        await update(recordId, { version: 0, reason: 'Motivo sintético', management: 'Conduta sintética',
+            certificateFrom: '2028-02-29', certificateTo: '2028-03-01' }).expect(200);
+        await update(recordId, { version: 1, certificateFrom: null, certificateTo: null }).expect(200)
+            .expect(r => assert.equal(r.body.documents.demonstrationCertificate, null));
+        for (const [sql, state] of [
+            [`UPDATE ${schema}.attendances SET status = 'finalizado' WHERE id = $id`, '23514'],
+            [`UPDATE ${schema}.attendances SET finalized_at = statement_timestamp() WHERE id = $id`, '42501'],
+        ]) await assert.rejects(sequelize.query(sql, { bind: { id: waiting.attendance.id } }), sqlError(state));
+        await assert.rejects(sequelize.query(`UPDATE ${schema}.consultations SET finalized_by = $actor WHERE id = $id`,
+            { bind: { actor: users.medico.id, id: recordId } }), sqlError('23514'));
+        await assert.rejects(sequelize.query(`UPDATE ${schema}.consultations SET finalized_by = $actor, reason = 'Alteração direta' WHERE id = $id`,
+            { bind: { actor: users.medico.id, id: recordId } }), error =>
+            sqlError('23514')(error) && error.original.message.includes('Salve os dados'));
+        await db.query(`ALTER TABLE ${schema}.consultation_events ADD CONSTRAINT reject_close
+            CHECK (operation <> 'consultation_finalized') NOT VALID`);
+        try {
+            await finish(recordId, 2).expect(500);
+            const { body } = await details(recordId).expect(200);
+            assert.equal(body.finalizedAt, null);
+            assert.equal(body.attendance.status, 'em_consulta');
+            assert.equal(body.version, 2);
+        } finally {
+            await db.query(`ALTER TABLE ${schema}.consultation_events DROP CONSTRAINT reject_close`);
+        }
+
+        const revoked = await login('medico');
+        await sessions.revoke(revoked.Cookie.split('=')[1]);
+        await finish(recordId, 2, revoked).expect(401);
+        const parallel = await login('medico');
+        const [write, finalize] = await Promise.all([
+            update(recordId, { version: 2, management: 'Conduta revisada em paralelo' }, parallel), finish(recordId, 2)
+        ]);
+        assert.deepEqual([write.status, finalize.status].sort(), [200, 409]);
+        if (write.status === 200) await finish(recordId, 3).expect(200);
+        const { body } = await details(recordId).expect(200);
+        assert.equal(body.clinical.management, write.status === 200 ? 'Conduta revisada em paralelo' : 'Conduta sintética');
+        assert.ok(body.finalizedAt);
+        const { body: firstPage } = await get(root + '/history?limit=1').expect(200);
+        const { body: secondPage } = await get(root + '/history?limit=1&page=2').expect(200);
+        assert.equal(firstPage.items[0].id, recordId);
+        assert.notEqual(secondPage.items[0].id, recordId);
+        assert.ok(firstPage.items[0].finalizedAt >= secondPage.items[0].finalizedAt);
+    });
+
     async function waitForLock(table) {
         const deadline = Date.now() + 5000;
         while (Date.now() < deadline) {
@@ -310,6 +492,30 @@ async function verify(t, schema, db, sequelize, ninth) {
         }
         assert.fail('Bloqueio não observado em ' + table);
     }
+
+    await t.test('finalização revalida o perfil depois de aguardar a conta do responsável', async () => {
+        const account = await User.create({ username: 'medicoaux', email: 'medicoaux@example.invalid',
+            full_name: 'Pessoa médica sintética auxiliar', role: 'medico', is_active: true, password_hash });
+        const headers = await login('medicoaux');
+        const waiting = await arrive('Pessoa alteração de perfil');
+        await complete(waiting.attendance.id);
+        const { body: created } = await start(waiting.attendance.id, headers).expect(201);
+        await update(created.id, { version: 0, reason: 'Motivo sintético', management: 'Conduta sintética' }, headers).expect(200);
+        const lock = await db.transaction();
+        let outcome;
+        try {
+            await db.query(`SELECT id FROM ${schema}.users WHERE id = $id FOR UPDATE`, { bind: { id: account.id }, transaction: lock });
+            outcome = finish(created.id, 1, headers).then(response => response.status);
+            await waitForLock('users');
+            await db.query(`UPDATE ${schema}.users SET role = 'recepcao' WHERE id = $id`, { bind: { id: account.id }, transaction: lock });
+            await lock.commit();
+        } finally {
+            if (!lock.finished) await lock.rollback();
+        }
+        assert.equal(await outcome, 403);
+        const [row] = await select(`SELECT finalized_at, version FROM ${schema}.consultations WHERE id = $id`, { id: created.id });
+        assert.deepEqual(row, { finalized_at: null, version: 1 });
+    });
 
     await t.test('revogação antes da trava de sessão e expiração durante a espera pelo atendimento', async () => {
         const username = owner === medico ? 'medico' : 'medico2';

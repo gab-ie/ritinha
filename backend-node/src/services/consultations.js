@@ -1,8 +1,10 @@
 const { QueryTypes } = require('sequelize');
+const { hasPermission } = require('../config/permissions');
 const { accountTransaction } = require('./accounts');
 const { AttendanceError, attendanceNotFound, attendanceSearch, authorizeActor, identifier, pagination, uuid } = require('./attendances');
-const { clinicalFields, consultationPatch, strictFields } = require('./consultation-fields');
+const { clinicalFields, consultationPatch, strictFields, validateCertificate } = require('./consultation-fields');
 const { clinicalFields: triageFields, columnName } = require('./triage-fields');
+const { listHistory, medicalOverview } = require('./consultation-reads');
 
 const permissions = {
     identification: 'pacientes.identificacao.consultar',
@@ -10,13 +12,19 @@ const permissions = {
     queue: 'atendimentos.medico.fila.consultar',
     read: 'atendimentos.medico.registro.consultar',
     create: 'atendimentos.medico.registro.criar',
-    update: 'atendimentos.medico.registro.atualizar'
+    update: 'atendimentos.medico.registro.atualizar',
+    finalize: 'atendimentos.medico.registro.finalizar',
+    history: 'atendimentos.medico.historico.consultar'
 };
 const readPermissions = [permissions.read, permissions.summary];
 const startPermissions = [permissions.read, permissions.create];
 const writePermissions = [...readPermissions, permissions.update];
+const finishPermissions = [...readPermissions, permissions.finalize, permissions.history];
 const activeStatuses = ['aguardando_consulta', 'em_consulta'];
 const supportedTriage = "t.finalized_at IS NOT NULL AND t.destination = 'sala_espera' AND t.risk_classification <> 'vermelho'";
+const activeAttendance = `${supportedTriage} AND (
+    (a.status = 'aguardando_consulta' AND c.id IS NULL) OR (a.status = 'em_consulta' AND c.id IS NOT NULL)
+)`;
 const medicalColumn = field => field === 'icd10Code' ? 'icd10_code' : columnName(field);
 
 function namespace(model) {
@@ -27,7 +35,7 @@ function withAuthorizedActor(User, auth, required, work) {
     const actorId = auth.user.id;
     return accountTransaction(User, [actorId], ['id', 'role', 'is_active'], async ([actor], transaction) => {
         await authorizeActor(actor, auth, transaction, [permissions.identification, ...required]);
-        const result = await work(actorId, transaction);
+        const result = await work(actorId, transaction, actor);
         await confirmSession(auth, transaction);
         return result;
     });
@@ -67,9 +75,7 @@ function listQueue({ User, Consultation }, auth, input) {
                        c.id AS consultation_id, c.started_by
                 FROM ${ns}.attendances a JOIN ${ns}.triages t ON t.attendance_id = a.id
                 LEFT JOIN ${ns}.consultations c ON c.attendance_id = a.id
-                WHERE ${supportedTriage} AND (
-                    (a.status = 'aguardando_consulta' AND c.id IS NULL) OR (a.status = 'em_consulta' AND c.id IS NOT NULL)
-                )
+                WHERE ${activeAttendance}
             ), matches AS (
                 SELECT a.*, COALESCE(p.social_name, p.full_name) AS "patientName", p.record_number::text AS "recordNumber"
                 FROM active a JOIN ${ns}.patients p ON p.id = a.patient_id
@@ -98,18 +104,19 @@ function listQueue({ User, Consultation }, auth, input) {
 async function recordDetail({ Consultation, Triage }, id, actor, transaction) {
     const record = await Consultation.findOne({
         where: { id, startedBy: actor },
-        attributes: ['id', 'startedBy', 'startedAt', 'updatedAt', 'version', ...clinicalFields],
+        attributes: ['id', 'startedBy', 'startedAt', 'updatedAt', 'version', 'finalizedBy', 'finalizedAt',
+            'examRequestedAt', 'certificateRecordedAt', ...clinicalFields],
         raw: true, nest: true, transaction,
         include: [
             { association: 'professional', required: true, attributes: ['full_name', 'professional_council',
                 'professional_registration', 'professional_state'] },
-            { association: 'attendance', required: true, where: { status: 'em_consulta' },
+            { association: 'attendance', required: true, where: { status: ['em_consulta', 'finalizado'] },
                 attributes: ['id', 'arrivedAt', 'status'], include: [
                     { association: 'patient', required: true, attributes: ['fullName', 'socialName', 'birthDate', 'recordNumber'] }
                 ] }
         ]
     });
-    if (!record) throw unavailable();
+    if (!record || (record.attendance.status === 'finalizado') !== Boolean(record.finalizedAt)) throw unavailable();
     const triage = await Triage.findOne({
         where: { attendanceId: record.attendance.id, destination: 'sala_espera' },
         attributes: ['startedBy', 'startedAt', 'finalizedBy', 'finalizedAt', 'riskClassifiedBy', 'riskClassifiedAt', ...triageFields],
@@ -120,12 +127,17 @@ async function recordDetail({ Consultation, Triage }, id, actor, transaction) {
     const { professional, attendance, startedAt, updatedAt, version } = record;
     const { fullName, socialName, birthDate, recordNumber } = attendance.patient;
     return {
-        id: record.id, startedAt, updatedAt, version,
+        id: record.id, startedAt, updatedAt, version, finalizedBy: record.finalizedBy, finalizedAt: record.finalizedAt,
         attendance: { id: attendance.id, arrivedAt: attendance.arrivedAt, status: attendance.status,
             patient: { fullName, socialName, birthDate, recordNumber } },
         professional: { id: record.startedBy, name: professional.full_name, council: professional.professional_council,
             registration: professional.professional_registration, state: professional.professional_state },
         clinical: Object.fromEntries(clinicalFields.map(field => [field, record[field]])),
+        documents: {
+            examRequest: record.requestedExams ? { createdAt: record.examRequestedAt, authorId: record.startedBy } : null,
+            demonstrationCertificate: record.certificateFrom ?
+                { createdAt: record.certificateRecordedAt, authorId: record.startedBy } : null
+        },
         triage: {
             startedBy: triage.startedBy, professionalName: triage.professional.full_name, startedAt: triage.startedAt,
             finalizedBy: triage.finalizedBy, finalizedAt: triage.finalizedAt,
@@ -137,15 +149,31 @@ async function recordDetail({ Consultation, Triage }, id, actor, transaction) {
 
 function readConsultation(models, auth, id) {
     validateId(id);
-    return withAuthorizedActor(models.User, auth, readPermissions, (actor, transaction) => recordDetail(models, id, actor, transaction));
+    return withAuthorizedActor(models.User, auth, readPermissions, async (actor, transaction, account) => {
+        const record = await recordDetail(models, id, actor, transaction);
+        if (record.finalizedAt && !hasPermission(account.role, permissions.history)) {
+            throw new AttendanceError(403, 'PERMISSION_DENIED', 'Você não tem permissão para esta operação.');
+        }
+        return record;
+    });
 }
 
-function audit(Consultation, transaction, { id, attendance, actor, starting = false, fields }) {
+function readHistory({ User, Consultation }, auth, input) {
+    return withAuthorizedActor(User, auth, [permissions.history],
+        (actor, transaction) => listHistory(Consultation.sequelize, namespace(Consultation), actor, input, transaction));
+}
+
+function readOverview({ User, Consultation }, auth, input) {
+    strictFields(input, []);
+    return withAuthorizedActor(User, auth, [permissions.queue, permissions.history],
+        (actor, transaction) => medicalOverview(Consultation.sequelize, namespace(Consultation), actor, activeAttendance, transaction));
+}
+
+function audit(Consultation, transaction, { id, attendance, actor, operation, fields, previous = null, next = null }) {
     return Consultation.sequelize.query(`INSERT INTO ${namespace(Consultation)}.consultation_events
         (consultation_id, attendance_id, actor_id, operation, changed_fields, previous_status, next_status)
         VALUES ($id, $attendance, $actor, $operation, $fields::text[], $previous, $next)`, {
-        bind: { id, attendance, actor, fields, operation: starting ? 'consultation_started' : 'consultation_updated',
-            previous: starting ? 'aguardando_consulta' : null, next: starting ? 'em_consulta' : null }, transaction
+        bind: { id, attendance, actor, fields, operation, previous, next }, transaction
     });
 }
 
@@ -179,36 +207,56 @@ function startConsultation({ User, Attendance, Consultation }, auth, body) {
             VALUES ($attendance, $actor) RETURNING id`, { bind: { attendance, actor }, type: QueryTypes.SELECT, transaction });
         await sequelize.query(`UPDATE ${ns}.attendances SET status = 'em_consulta', updated_at = statement_timestamp()
             WHERE id = $attendance`, { bind: { attendance }, transaction });
-        await audit(Consultation, transaction, { id: row.id, attendance, actor, starting: true, fields: ['started_by', 'started_at'] });
+        await audit(Consultation, transaction, { id: row.id, attendance, actor, operation: 'consultation_started',
+            fields: ['started_by', 'started_at'], previous: 'aguardando_consulta', next: 'em_consulta' });
         return { created: true, id: row.id, attendanceId: current.id };
     });
 }
 
-function updateConsultation(models, auth, id, body) {
+function updateConsultation(models, auth, id, body, finalize = false) {
     validateId(id);
-    const { changes, version } = consultationPatch(body);
+    const { changes, version } = consultationPatch(body, finalize);
     const { User, Attendance, Consultation } = models;
-    return withAuthorizedActor(User, auth, writePermissions, async (actor, transaction) => {
+    const ns = namespace(Consultation);
+    return withAuthorizedActor(User, auth, finalize ? finishPermissions : writePermissions, async (actor, transaction) => {
         const link = await Consultation.findOne({ where: { id, startedBy: actor }, attributes: ['attendanceId'], transaction });
         if (!link) throw unavailable();
         const attendance = await lockAttendance(Attendance, link.attendanceId, transaction);
-        const current = await Consultation.findOne({ where: { id, startedBy: actor }, attributes: ['version', ...clinicalFields],
+        const current = await Consultation.findOne({ where: { id, startedBy: actor }, attributes: ['version', 'finalizedAt', ...clinicalFields],
             raw: true, transaction, lock: transaction.LOCK.UPDATE });
         await confirmSession(auth, transaction);
+        if (current?.finalizedAt && attendance?.status === 'finalizado') {
+            if (finalize && (version === current.version || version === current.version - 1)) {
+                return recordDetail(models, id, actor, transaction);
+            }
+            throw new AttendanceError(409, 'CONSULTATION_FINALIZED', 'A consulta já foi finalizada.');
+        }
         if (!current || attendance?.status !== 'em_consulta') throw unavailable();
         if (current.version !== version) {
             throw new AttendanceError(409, 'CONSULTATION_VERSION_CONFLICT', 'A ficha foi atualizada em outra sessão. Consulte a versão atual.');
         }
         const changed = Object.keys(changes).filter(field => changes[field] !== current[field]);
-        if (changed.length) {
+        if (finalize) {
+            if (!current.reason?.trim() || !current.management?.trim()) {
+                throw new AttendanceError(422, 'CONSULTATION_FINALIZATION_INCOMPLETE', 'Salve o motivo da consulta e a conduta médica antes de finalizar.');
+            }
+            const bind = { id, actor, attendance: attendance.id };
+            await Consultation.sequelize.query(`UPDATE ${ns}.consultations SET finalized_by = $actor WHERE id = $id`, { bind, transaction });
+            await Consultation.sequelize.query(`UPDATE ${ns}.attendances SET status = 'finalizado', updated_at = statement_timestamp()
+                WHERE id = $attendance`, { bind, transaction });
+            await audit(Consultation, transaction, { ...bind, operation: 'consultation_finalized',
+                fields: ['finalized_by', 'finalized_at'], previous: 'em_consulta', next: 'finalizado' });
+        } else if (changed.length) {
+            validateCertificate({ ...current, ...changes });
             const assignments = changed.map(field => `${medicalColumn(field)} = $${field}`);
-            await Consultation.sequelize.query(`UPDATE ${namespace(Consultation)}.consultations
+            await Consultation.sequelize.query(`UPDATE ${ns}.consultations
                 SET ${assignments.join(', ')} WHERE id = $id`, { bind: { id, ...changes }, transaction });
-            await audit(Consultation, transaction, { id, attendance: attendance.id, actor, fields: changed.map(medicalColumn) });
+            await audit(Consultation, transaction, { id, attendance: attendance.id, actor, operation: 'consultation_updated',
+                fields: changed.map(medicalColumn) });
         }
         return recordDetail(models, id, actor, transaction);
     });
 }
 
-module.exports = { permissions, readPermissions, startPermissions, writePermissions, listQueue,
-    readConsultation, startConsultation, updateConsultation };
+module.exports = { permissions, readPermissions, startPermissions, writePermissions, finishPermissions, listQueue,
+    readConsultation, startConsultation, updateConsultation, readHistory, readOverview };

@@ -71,7 +71,7 @@ export const medicalPaths = {
   queue: '/medico/fila',
   form: '/medico/atendimento/:consultationId?',
   history: '/medico/historico',
-  record: '/medico/registro/:atendimentoId?',
+  record: '/medico/registro/:consultationId?',
 };
 
 export const triageDestinations = [

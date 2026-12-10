@@ -21,7 +21,7 @@ export function ReceptionOverview() {
         { title: 'Chegadas hoje', note: 'Atendimentos registrados no dia', icon: 'users', value: overview.counts.arrivalsToday },
         { title: 'Aguardando triagem', note: 'Fila atual, incluindo dias anteriores', icon: 'clock', tone: 'lilac',
           value: overview.counts.awaitingTriage },
-        { title: 'Atendimentos concluídos', note: 'Total no histórico. Contagem diária ainda indisponível.',
+        { title: 'Atendimentos concluídos', note: 'Total no histórico, incluindo dias anteriores',
           icon: 'circle-check', value: overview.counts.finalized },
       ]} />
       <Card className="reception-panel" title="Movimentação do dia"

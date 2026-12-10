@@ -6,7 +6,8 @@ import { Button, Card, Field, FormGrid, Shortcut } from '../components/UI';
 import { ClinicalFilters, ClinicalHeading, ClinicalSection, ClinicalStats, ClinicalTable } from '../components/ClinicalUI';
 import { medicalPaths } from '../config/navigation';
 import { attendanceStatuses, displayAttendanceTime } from '../config/attendances';
-import { consultationError, consultationQueuePath } from '../config/consultations';
+import { consultationError, consultationHistoryPath, consultationQueuePath } from '../config/consultations';
+import { displayCalendarDate } from '../config/dates';
 import { riskCategory } from './triage-record';
 import { useApiRead } from './useAttendanceRead';
 import '../styles/clinical.css';
@@ -16,6 +17,10 @@ const queueStats = [
   ['inConsultation', 'Em consulta', 'activity', 'lilac'],
 ];
 const statuses = ['aguardando_consulta', 'em_consulta'].map(value => ({ value, label: attendanceStatuses[value] }));
+
+function RecordLink({ id }) {
+  return <Button variant="outline" to={generatePath(medicalPaths.record, { consultationId: id })}>Consultar ficha</Button>;
+}
 
 export function MedicalReadStatus({ result, retry }) {
   if (!result) return <p role="status">Carregando…</p>;
@@ -32,16 +37,27 @@ export function DeclaredRisk({ code }) {
 
 export function MedicalOverview() {
   const { state, requestConsultations } = useAuth();
-  const { result, retry } = useApiRead(requestConsultations, '/queue?limit=1', { refreshOnResume: true });
+  const { result, retry } = useApiRead(requestConsultations, '/overview', { refreshOnResume: true });
+  const data = result?.data;
   return <>
     <ClinicalHeading title="Visão Geral" role="Médico(a)" professional={state.user.name} />
-    <ClinicalSection title="Movimentação dos atendimentos" description="Consultas na fila e em andamento, inclusive de dias anteriores."
+    <ClinicalSection title="Movimentação dos atendimentos"
+      description={data ? `Indicadores coletivos em ${displayCalendarDate(data.operationalDate)}. A fila inclui dias anteriores.` : 'Indicadores coletivos da Medicina.'}
       action={<Button variant="outline" data-session-control disabled={!result} onClick={retry}>Atualizar</Button>}>
-      {result?.data ? <ClinicalStats items={queueStats} values={result.data} /> : <MedicalReadStatus result={result} retry={retry} />}
+      {data ? <ClinicalStats items={[...queueStats, ['completedToday', 'Consultas concluídas hoje', 'circle-check', 'green']]}
+        values={data} /> : <MedicalReadStatus result={result} retry={retry} />}
     </ClinicalSection>
+    {data && <ClinicalSection title="Minhas conclusões recentes">
+      <Card className="clinical-list"><ClinicalTable label="Minhas conclusões recentes" size="compact"
+        columns={['Paciente', 'Conclusão', 'Ação']} emptyTitle="Nenhuma consulta concluída por você."
+        rows={data.recentCompletions.map(item => ({ id: item.id, cells: [
+          item.patientName, displayAttendanceTime(item.finalizedAt), <RecordLink id={item.id} />,
+        ] }))} /></Card>
+    </ClinicalSection>}
     <ClinicalSection title="Acesso rápido">
       <div className="shortcut-grid">
         <Shortcut title="Acessar fila de atendimento" icon="users" to={medicalPaths.queue} cta="Abrir fila" ctaVariant="primary" />
+        <Shortcut title="Consultar minhas fichas concluídas" icon="file-text" to={medicalPaths.history} cta="Abrir histórico" />
         <Shortcut title="Visualizar pacientes aguardando consulta" icon="users" to={`${medicalPaths.queue}?situacao=aguardando_consulta`}
           cta="Ver aguardando" ctaVariant="primary" />
       </div>
@@ -127,10 +143,45 @@ export function MedicalQueue() {
 }
 
 export function MedicalHistory() {
+  const { requestConsultations } = useAuth();
+  const [filters, setFilters] = useState({ q: '', from: '', to: '', page: 1 });
+  const [periodError, setPeriodError] = useState('');
+  const { result, retry } = useApiRead(requestConsultations, consultationHistoryPath(filters), { refreshOnResume: true });
+  const data = result?.data;
+  function search({ q = '', from = '', to = '' }) {
+    if (from && to && from > to) {
+      setPeriodError('A data final deve ser igual ou posterior à data inicial.');
+      return;
+    }
+    setPeriodError('');
+    if (q.trim() === filters.q && from === filters.from && to === filters.to && filters.page === 1) retry();
+    else setFilters({ q: q.trim(), from, to, page: 1 });
+  }
   return <>
-    <ClinicalHeading title="Histórico de Atendimentos" />
-    <Card title="Histórico médico disponível na Entrega 6.2">
-      <Button to={medicalPaths.queue} variant="outline">Ir para a fila de atendimento</Button>
+    <ClinicalHeading title="Histórico de Atendimentos" description="Consultas concluídas por você."
+      action={<Button variant="outline" data-session-control disabled={!result} onClick={retry}>Atualizar</Button>} />
+    <Card>
+      <ClinicalFilters onFilter={search} submitLabel="Aplicar filtros" resetFirst>
+        <div className="clinical-history-filters">
+          <Field name="q" type="search" label="Nome ou prontuário" maxLength={120} />
+          <Field name="from" type="date" label="Conclusão a partir de" />
+          <Field name="to" type="date" label="Conclusão até" />
+        </div>
+      </ClinicalFilters>
+      {periodError && <p role="alert">{periodError}</p>}
+    </Card>
+    <Card className="clinical-list" title="Atendimentos concluídos">
+      {!data ? <MedicalReadStatus result={result} retry={retry} /> : <>
+        <ClinicalTable label="Histórico de atendimentos médicos" size="history"
+          columns={['Paciente', 'Prontuário', 'Início da consulta', 'Conclusão', 'Responsável', 'Situação', 'Ação']}
+          rows={data.items.map(item => ({ id: item.id, cells: [
+            item.patientName, item.recordNumber, displayAttendanceTime(item.startedAt), displayAttendanceTime(item.finalizedAt),
+            item.professionalName, attendanceStatuses[item.status], <RecordLink id={item.id} />,
+          ] }))}
+          emptyTitle="Nenhum atendimento encontrado" />
+        <AttendancePagination page={data.page} limit={data.limit} total={data.total} label="Paginação do histórico médico"
+          onPage={page => setFilters({ ...filters, page })} />
+      </>}
     </Card>
   </>;
 }

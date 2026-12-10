@@ -356,11 +356,6 @@ async function verifyNursingHistory({ send, evaluate, target, paths }, origin, {
 
 async function verifyMedical({ send, evaluate, target, paths }, origin, { desk, nurse, doctor, anotherSession, login }) {
     const name = 'Pessoa sintética fluxo médico';
-    const created = await fetch(origin + '/api/patients', { method: 'POST', headers: desk, body: JSON.stringify({
-        fullName: name, birthDate: '2000-02-29', documentAbsenceReason: 'nao_possui'
-    }) });
-    assert.equal(created.status, 201);
-    const patient = await created.json();
     async function enter(headers, path) {
         await send('Network.setCookie', { name: 'rita_session', value: headers.Cookie.split('=')[1],
             url: origin, httpOnly: true, sameSite: 'Strict' });
@@ -381,7 +376,15 @@ async function verifyMedical({ send, evaluate, target, paths }, origin, { desk, 
         element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
     }, name, next);
 
-    await enter(desk, '/recepcao/pacientes/' + patient.id);
+    await send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+    await enter(desk, '/recepcao/pacientes/novo');
+    await until(() => evaluate(() => !!document.querySelector('input[name=fullName]')), 'abrir cadastro na Recepção');
+    await fill('fullName', name);
+    await fill('birthDate', '29/02/2000');
+    await evaluate(() => document.querySelector('.reception-form input[type=checkbox]').click());
+    await fill('documentAbsenceReason', 'nao_possui');
+    await click('Salvar cadastro');
+    await text('Paciente cadastrado.');
     await click('Registrar chegada');
     await evaluate(() => document.querySelector('[name=identidadeConferida]').click());
     await click('Confirmar chegada');
@@ -449,12 +452,60 @@ async function verifyMedical({ send, evaluate, target, paths }, origin, { desk, 
     await click('Salvar rascunho');
     await text('Rascunho salvo.');
 
-    await enter(await login('medico'), '/medico/fila');
+    const resumedDoctor = await login('medico');
+    await enter(resumedDoctor, '/medico/fila');
     await click('Continuar consulta', name);
     await until(async () => await value('reason') === 'Edição local sintética', 'retomar após novo login');
+    const canFinish = () => evaluate(() => [...document.querySelectorAll('button')]
+        .some(button => button.textContent.trim() === 'Finalizar atendimento' && !button.disabled));
+    assert.equal(await canFinish(), false);
+    const fitsViewport = () => evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+    assert.ok(await fitsViewport(), 'a ficha cabe na largura de desktop');
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await until(() => evaluate(() => window.innerWidth === 390), 'ajustar visualização móvel');
+    assert.ok(await fitsViewport(), 'a ficha cabe na largura móvel');
+    await fill('management', 'Conduta sintética final');
+    await fill('requestedExams', 'Solicitação sintética para histórico');
+    await fill('certificateFrom', '01/03/2028');
+    await fill('certificateTo', '02/03/2028');
+    assert.equal(await canFinish(), false);
+    await click('Salvar rascunho');
+    await text('Rascunho salvo.');
     await enter(desk, attendancePath);
     await text('Em consulta');
     assert.equal(await evaluate(() => document.body.innerText.includes('Edição local sintética')), false);
+    await enter(resumedDoctor, medicalPath);
+    await click('Finalizar atendimento');
+    await click('Cancelar confirmação');
+    await click('Finalizar atendimento');
+    await click('Confirmar finalização');
+    await text('Atendimento finalizado.');
+    assert.equal(await value('reason'), undefined);
+    await text('Atestado demonstrativo · Sem validade jurídica');
+    await text('Solicitação sintética para histórico');
+    await text('01/03/2028');
+    await text('29/02/2028');
+    assert.ok(await fitsViewport(), 'a ficha concluída cabe na largura móvel');
+    await click('Histórico de atendimentos');
+    await text('Consultas concluídas por você.');
+    await fill('q', name);
+    await click('Aplicar filtros');
+    await click('Consultar ficha', name);
+    await text('Ficha concluída · Somente leitura');
+    await text('1,73 m');
+    assert.equal(await value('reason'), undefined);
+    assert.deepEqual(await evaluate(async () => [localStorage.length, sessionStorage.length, (await indexedDB.databases()).length]), [0, 0, 0]);
+
+    await enter(resumedDoctor, '/medico');
+    await text('Consultas concluídas hoje');
+    await text(name);
+    await enter(resumedDoctor, '/medico/fila');
+    await text('Risco declarado pela Enfermagem');
+    assert.equal(await rowText(), undefined);
+    assert.ok(await fitsViewport(), 'a fila cabe na largura móvel');
+    await enter(desk, attendancePath);
+    await text('Finalizado');
+    assert.equal(await evaluate(() => document.body.innerText.includes('Solicitação sintética para histórico')), false);
     await enter(nurse, '/enfermagem/registros');
     await text(name);
     const triageId = triagePath.split('/').at(-1);
@@ -562,7 +613,7 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                         const parallelNurse = await login('enfermagem');
                         await withChrome(executable, browser => verifyNursingHistory(browser, origin, { desk: activeDesk, nurse, parallelNurse }));
                     });
-                    await t.test('Recepção, Enfermagem e Medicina integram fila, ficha, revalidação e retomada', async () => {
+                    await t.test('cadastro, triagem, consulta, revalidação, finalização e históricos em desktop e móvel', async () => {
                         const activeDesk = await login('recepcao');
                         const activeNurse = await login('enfermagem');
                         const doctor = await login('medico');
