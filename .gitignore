@@ -7,6 +7,9 @@
 /referencia telas atualizadas/
 /referencia telas revisão/
 
+# Backend legado em Django
+/backend/
+
 # Dependências locais
 node_modules/
 .venv/

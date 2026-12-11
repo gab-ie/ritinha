@@ -2,7 +2,7 @@
 
 O Rita é um sistema acadêmico e demonstrativo de gestão de policlínicas. Os fluxos concluídos cobrem autenticação, usuários, pacientes, chegada, triagem, atendimento médico e históricos, fornecedores, estoque, movimentações, indicadores e relatórios. Use dados sintéticos.
 
-A aplicação atual usa Node.js, Express, Sequelize, PostgreSQL, React e Vite. A pasta `backend/` preserva a implementação inicial em Django. Ela não participa da execução, da instalação nem dos testes da aplicação atual.
+A aplicação usa Node.js, Express, Sequelize, PostgreSQL, React e Vite. A API em `backend-node/` substituiu a implementação inicial em Django, preservada no histórico do Git.
 
 ## Pré-requisitos
 
