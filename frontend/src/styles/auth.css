@@ -1,0 +1,114 @@
+.auth-status {
+  width: min(480px, 100%);
+}
+
+.auth-status h1:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 4px;
+}
+
+.auth-status p {
+  color: var(--muted);
+}
+
+.login-message {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--focus-ring);
+  border-radius: 4px;
+  background: var(--lilac-soft);
+  color: var(--purple);
+  font-size: 13px;
+}
+
+.topbar-user {
+  min-width: 0;
+}
+
+.topbar-user > svg {
+  flex-shrink: 0;
+}
+
+.topbar-identity {
+  min-width: 0;
+}
+
+.topbar-identity strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-logout.button {
+  flex-shrink: 0;
+}
+
+.sidebar-session {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.session-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 14px clamp(15px, 3vw, 44px) 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--focus-ring);
+  border-radius: 8px;
+  background: var(--lilac-soft);
+  color: var(--purple);
+  font-size: 13px;
+}
+
+.session-notice-copy {
+  flex: 1 1 240px;
+}
+
+.session-notice p {
+  margin: 0;
+}
+
+.session-countdown {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.session-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 690px) {
+  .sidebar-session {
+    display: none;
+  }
+
+  .topbar-user > svg {
+    display: none;
+  }
+
+  .topbar-section,
+  .topbar-user {
+    min-width: 0;
+  }
+
+  .topbar-section {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .topbar-user {
+    margin-left: 8px;
+    gap: 6px;
+  }
+
+  .topbar-logout.button {
+    padding-inline: 8px;
+  }
+}

@@ -1,167 +1,240 @@
-import { useParams } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { generatePath, useLocation, useNavigate, useParams } from 'react-router';
+import { useAuth } from '../auth/context';
 import { Button, Card, Field, FormGrid } from '../components/UI';
-import { AdminForm, AdminHeading, AdminRecordLink, AdminTable, AdminUnavailable } from '../components/AdminUI';
-import { accountStatuses, categories, optionLabel, profiles, recordOptions, registrationStatuses, states, stockControls } from '../config/administration';
+import { AdminForm, AdminHeading, AdminRecordLink, AdminUnavailable } from '../components/AdminUI';
+import { categories, optionLabel, registrationStatuses, states, stockControls, stockUnits } from '../config/administration';
 import { adminCreatePaths, adminListPaths, adminRecordPaths } from '../config/navigation';
+import { displayCalendarInput } from '../config/dates';
+import { AdminList } from './Admin';
+import { StockPositions } from './AdminStockRead';
+import { displayCnpj, displayMinimum, displayPhone, displayPostalCode, inventoryPayload } from './inventory-fields';
+import { useApiRead } from './useAttendanceRead';
 
-function matchesRecord(record, id) {
-  return Boolean(id?.trim() && record?.id != null && String(record.id) === id);
+const statusField = { name: 'situacao', label: 'Situação cadastral no Rita', options: registrationStatuses, required: true, initial: 'ativo' };
+const supplier = {
+  list: 'fornecedores', name: 'fornecedor', title: 'fornecedor', record: 'Fornecedor', param: 'fornecedorId',
+  detail: adminRecordPaths.supplier, edit: adminRecordPaths.editSupplier,
+  groups: [
+    { title: 'Identificação da empresa', fields: [
+      { name: 'razaoSocial', label: 'Razão social', required: true },
+      { name: 'nomeFantasia', label: 'Nome fantasia' },
+      { name: 'cnpj', label: 'CNPJ', required: true, format: displayCnpj },
+      statusField,
+    ] },
+    { title: 'Contato', fields: [
+      { name: 'email', label: 'E-mail', type: 'email' },
+      { name: 'telefone', label: 'Telefone', type: 'tel', format: displayPhone },
+    ] },
+    { title: 'Endereço', fields: [
+      { name: 'cep', label: 'CEP', inputMode: 'numeric', format: displayPostalCode },
+      { name: 'logradouro', label: 'Logradouro' },
+      { name: 'numero', label: 'Número' },
+      { name: 'complemento', label: 'Complemento' },
+      { name: 'bairro', label: 'Bairro' },
+      { name: 'municipio', label: 'Município' },
+      { name: 'uf', label: 'UF', options: states },
+    ] },
+  ],
+};
+const item = {
+  list: 'estoque', name: 'item', title: 'item de estoque', record: 'Item', param: 'itemId',
+  detail: adminRecordPaths.item, edit: adminRecordPaths.editItem,
+  groups: [
+    { title: 'Identificação do item', fields: [
+      { name: 'nome', label: 'Nome do item', required: true },
+      { name: 'codigoInterno', label: 'Código interno', required: true, immutable: true },
+      { name: 'categoria', label: 'Categoria', options: categories, required: true },
+      { name: 'unidade', label: 'Unidade de medida', options: stockUnits, required: true },
+      { name: 'descricao', label: 'Descrição' },
+    ] },
+    { title: 'Controle de estoque', fields: [
+      { name: 'estoqueMinimo', label: 'Estoque mínimo', hint: 'Até 3 casas decimais para unidades fracionáveis',
+        inputMode: 'decimal', format: displayMinimum },
+      { name: 'controleLoteValidade', label: 'Controle de lote / validade', options: stockControls, required: true, initial: 'nenhum' },
+      statusField,
+    ] },
+  ],
+};
+
+function useCatalogRequest(catalog) {
+  const { requestSuppliers, requestStockItems } = useAuth();
+  return catalog === supplier ? requestSuppliers : requestStockItems;
 }
 
-export function ItemDetails({ item, lotes = [], preview = false }) {
-  const { itemId } = useParams();
-  const back = adminListPaths.estoque;
+function errorMessage(error, saving = false) {
+  if (error.status === 400 || error.status === 404 || error.status === 409 || error.status === 422) return error.message;
+  if (error.status === 403) return 'A operação foi recusada. Confira seu acesso.';
+  return saving ? 'Não foi possível confirmar o salvamento. Consulte o cadastro antes de tentar novamente.'
+    : 'Não foi possível consultar os cadastros.';
+}
 
-  if (!preview && !matchesRecord(item, itemId)) {
-    return <AdminUnavailable title="Detalhes do item" recordName="Item" back={back} backLabel="Voltar ao estoque" />;
+function ReadStatus({ result, retry }) {
+  if (!result) return <p role="status">Carregando cadastros…</p>;
+  return <>
+    <p role="alert">{errorMessage(result.error)}</p>
+    <Button variant="outline" data-session-control onClick={retry}>Tentar novamente</Button>
+  </>;
+}
+
+export function CatalogList({ suppliers = false }) {
+  const catalog = suppliers ? supplier : item;
+  const request = useCatalogRequest(catalog);
+  const [filters, setFilters] = useState({});
+  const [page, setPage] = useState(1);
+  const query = new URLSearchParams({ ...filters, page, ...(suppliers ? {} : { saldos: '1' }) });
+  const { result, retry } = useApiRead(request, '?' + query, { refreshOnResume: true });
+  const data = result?.data;
+  const last = Math.max(1, Math.ceil((data?.total ?? 0) / (data?.limit ?? 20)));
+
+  function apply({ busca, ...fields }) {
+    setPage(1);
+    setFilters(Object.fromEntries(Object.entries({ q: busca, ...fields }).map(([key, value]) =>
+      [key, value.trim()]).filter(([, value]) => value)));
   }
 
-  const fields = [
-    ['Produto', item?.nome], ['Código interno', item?.codigoInterno],
-    ['Categoria', optionLabel(categories, item?.categoria)], ['Unidade de medida', item?.unidade],
-    ['Saldo físico total', item?.saldoFisico], ['Saldo disponível', item?.saldoDisponivel],
-    ['Estoque mínimo', item?.estoqueMinimo], ['Situação do cadastro', optionLabel(registrationStatuses, item?.situacao)],
-  ];
+  return <AdminList kind={catalog.list} registros={data?.items} onFilter={apply} onRefresh={retry}
+    filtered={Object.keys(filters).length > 0}
+    notice={data ? undefined : <ReadStatus result={result} retry={retry} />}
+    pagination={data && (last > 1 || page > 1) && <nav className="form-actions" aria-label="Paginação dos cadastros">
+      <Button variant="outline" data-session-control disabled={page === 1} onClick={() => setPage(Math.min(last, page - 1))}>Anterior</Button>
+      <span role="status">Página {page} de {last}</span>
+      <Button variant="outline" data-session-control disabled={page >= last} onClick={() => setPage(page + 1)}>Próxima</Button>
+    </nav>} />;
+}
 
+function displayField(field, value) {
+  if (value == null) return undefined;
+  if (field.format) return field.format(value);
+  return field.options && typeof field.options[0] !== 'string' ? optionLabel(field.options, value) : value;
+}
+
+function DetailFields({ fields }) {
+  return <dl className="admin-detail-grid">{fields.map(([label, value]) =>
+    <div key={label}><dt>{label}</dt><dd>{value ?? '—'}</dd></div>)}</dl>;
+}
+
+function Details({ catalog, record, retry }) {
+  const { state } = useLocation();
   return <>
-    <AdminHeading title="Detalhes do item" description="Consulte o catálogo, lotes e saldos por local de armazenamento." />
-    <Card title="Identificação do item">
-      <dl className="admin-detail-grid">{fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? '—'}</dd></div>)}</dl>
+    <AdminHeading title={'Detalhes do ' + catalog.name} />
+    {state?.message && <p className="helper-banner" role="status">{state.message}</p>}
+    {catalog.groups.map(group => <Card key={group.title} title={group.title}>
+      <DetailFields fields={group.fields.map(field => [field.label, displayField(field, record[field.name])])} />
+    </Card>)}
+    {catalog === item && <>
+      <Card title="Saldos da unidade" description={record.saldoFisico === null ? 'Nenhuma movimentação registrada para este item.' : undefined}>
+        <DetailFields fields={[
+          ['Saldo físico total', record.saldoFisico == null ? null : displayMinimum(record.saldoFisico) + ' ' + record.unidade],
+          ['Saldo disponível total', record.saldoDisponivel == null ? null : displayMinimum(record.saldoDisponivel) + ' ' + record.unidade],
+          ['Validade mais próxima', displayCalendarInput(record.validadeMaisProxima) || null],
+        ]} />
+      </Card>
+      <StockPositions itemId={record.id} />
+    </>}
+    <Card title="Registro no Rita">
+      <DetailFields fields={[
+        ['Criado em', displayCalendarInput(record.createdAt)],
+        ['Atualizado em', displayCalendarInput(record.updatedAt)],
+      ]} />
       <div className="admin-inline-actions">
-        <Button to={back} variant="outline">Voltar ao estoque</Button>
-        {preview ? <>
-          <Button variant="outline" disabled>Editar item</Button>
-          <Button disabled>Nova movimentação</Button>
-        </> : <>
-          <AdminRecordLink path={adminRecordPaths.editItem} param="itemId" id={itemId}>Editar item</AdminRecordLink>
-          <Button to={`${adminCreatePaths.movimentacoes}?${new URLSearchParams({ itemId })}`}>Nova movimentação</Button>
-        </>}
+        <Button variant="outline" to={adminListPaths[catalog.list]}>Voltar à listagem</Button>
+        <Button variant="outline" data-session-control onClick={retry}>Atualizar detalhes</Button>
+        <AdminRecordLink path={catalog.edit} param={catalog.param} id={record.id}>Editar {catalog.name}</AdminRecordLink>
+        {catalog === item && record.situacao === 'ativo' && <Button
+          to={adminCreatePaths.movimentacoes + '?' + new URLSearchParams({ itemId: record.id })}>Nova movimentação</Button>}
       </div>
-    </Card>
-    <Card title="Lotes e localizações" description="Consulte os saldos de cada lote por local, inclusive os indisponíveis para consumo.">
-      <AdminTable label="Lotes e localizações" columns={['Lote', 'Validade', 'Local de armazenamento', 'Saldo físico', 'Disponível', 'Situação']}
-        rows={lotes.map(lote => ({ id: JSON.stringify([lote.loteId, lote.localId]), cells: [
-          lote.numeroLote, lote.validade, lote.local, lote.saldoFisico,
-          lote.bloqueado || lote.vencido ? 0 : lote.saldoDisponivel, lote.situacao,
-        ] }))}
-        title="Nenhum lote ou saldo registrado" description="Os saldos por local serão exibidos após as movimentações." />
     </Card>
   </>;
 }
 
-export function ItemForm({ item, locais = [], unidades = [], editing = false, preview = false }) {
-  const { itemId } = useParams();
-  const title = editing ? 'Editar item de estoque' : 'Cadastrar item de estoque';
-  const back = adminListPaths.estoque;
+function CatalogEditor({ catalog, request, initialRecord, observed, refreshError, retry }) {
+  const navigate = useNavigate();
+  const [record] = useState(initialRecord);
+  const [status, setStatus] = useState({});
+  const pending = useRef(null);
+  const original = Object.fromEntries(catalog.groups.flatMap(group => group.fields.map(field => [
+    field.name, field.format ? field.format(record?.[field.name]) : record?.[field.name] ?? field.initial,
+  ])));
+  const currentLink = record && generatePath(catalog.detail, { [catalog.param]: record.id });
+  const conflict = status.conflict || Boolean(record && observed && observed.revision !== record.revision);
+  useEffect(() => () => pending.current?.abort(), []);
 
-  if (editing && !preview && !matchesRecord(item, itemId)) {
-    return <AdminUnavailable title={title} recordName="Item" back={back} />;
+  async function save(event) {
+    event.preventDefault();
+    if (pending.current) return;
+    let body;
+    try {
+      body = inventoryPayload(new FormData(event.currentTarget), record ? original : {});
+    } catch (error) {
+      setStatus({ error: error.message });
+      return;
+    }
+    if (record && !Object.keys(body).length) {
+      setStatus({ message: 'Nenhuma alteração para salvar.' });
+      return;
+    }
+    if (record) body.expectedRevision = record.revision;
+    const abort = new AbortController();
+    pending.current = abort;
+    setStatus({ pending: true });
+    try {
+      const saved = await request(record ? '/' + record.id : '', {
+        method: record ? 'PATCH' : 'POST', body, signal: abort.signal,
+      });
+      if (!abort.signal.aborted) {
+        navigate(generatePath(catalog.detail, { [catalog.param]: saved.id }), {
+          replace: true, state: { message: record ? 'Alterações salvas.' : 'Cadastro salvo.' },
+        });
+      }
+    } catch (error) {
+      if (!abort.signal.aborted) setStatus({ error: errorMessage(error, true), conflict: error.code === 'INVENTORY_EDIT_CONFLICT' });
+    } finally {
+      pending.current = null;
+    }
   }
 
-  return <AdminForm title={title} description="Dados do produto e parâmetros de controle." back={back}
-    submitLabel={editing ? 'Salvar alterações' : 'Salvar cadastro'} preview={preview}>
-    <Card title="Identificação do item" description="Dados do catálogo, independentes dos lotes recebidos.">
+  return <AdminForm title={(record ? 'Editar ' : 'Cadastrar ') + catalog.title} back={adminListPaths[catalog.list]}
+    submitLabel={record ? 'Salvar alterações' : 'Salvar cadastro'} onSubmit={save} pending={status.pending}>
+    {status.message && <p className="helper-banner" role="status">{status.message}</p>}
+    {status.error && <p className="login-message" role="alert">{status.error}</p>}
+    {refreshError && <div className="helper-banner">
+      <p role="alert">Não foi possível atualizar a consulta. Seu rascunho continua nesta tela.</p>
+      <Button variant="outline" data-session-control onClick={retry}>Tentar atualizar a consulta</Button>
+    </div>}
+    {conflict && <div className="helper-banner">
+      <p role="status">O cadastro foi atualizado em outra sessão. Seu rascunho continua nesta tela.</p>
+      <Button variant="outline" to={currentLink} target="_blank" rel="noopener">Consultar versão atual em nova aba</Button>
+    </div>}
+    {catalog.groups.map(group => <Card key={group.title} title={group.title}>
       <FormGrid columns={2}>
-        <Field name="nome" label="Nome ou descrição do item" placeholder="Informar nome do produto" defaultValue={item?.nome} />
-        <Field name="codigoInterno" label="Código interno" placeholder="Informar código de identificação" defaultValue={item?.codigoInterno} />
-        <Field name="categoria" label="Categoria" placeholder="Selecionar categoria" options={categories} defaultValue={item?.categoria} />
-        <Field name="unidadeId" label="Unidade de medida" placeholder="Selecionar unidade" options={recordOptions(unidades)}
-          defaultValue={item?.unidadeId} disabled={!unidades.length} />
+        {group.fields.map(({ format, immutable, initial, ...field }) =>
+          <Field key={field.name} {...field} readOnly={Boolean(immutable && record)}
+            defaultValue={original[field.name] ?? initial ?? ''}
+            onBlur={format && (event => { event.target.value = format(event.target.value); })} />)}
       </FormGrid>
-    </Card>
-    <Card title="Controle de estoque" description="Parâmetros utilizados nos alertas e consultas.">
-      <FormGrid columns={2}>
-        <Field name="estoqueMinimo" label="Estoque mínimo" type="number" min={0} step="any"
-          placeholder="Informar quantidade mínima" defaultValue={item?.estoqueMinimo} />
-        <Field name="localPadraoId" label="Localização padrão" placeholder="Selecionar local de armazenamento" options={recordOptions(locais)}
-          defaultValue={item?.localPadraoId} disabled={!locais.length} />
-        <Field name="controleLoteValidade" label="Controle de lote / validade" placeholder="Selecionar exigência de controle"
-          options={stockControls} defaultValue={item?.controleLoteValidade} />
-        <Field name="situacao" label="Situação cadastral" placeholder="Selecionar situação"
-          options={registrationStatuses} defaultValue={item?.situacao} />
-      </FormGrid>
-      <p className="admin-form-note">O saldo é gerado pelas movimentações.</p>
-    </Card>
+    </Card>)}
   </AdminForm>;
 }
 
-export function SupplierForm({ fornecedor, editing = false, preview = false }) {
-  const { fornecedorId } = useParams();
-  const title = editing ? 'Editar fornecedor' : 'Cadastrar fornecedor';
-  const back = adminListPaths.fornecedores;
-
-  if (editing && !preview && !matchesRecord(fornecedor, fornecedorId)) {
-    return <AdminUnavailable title={title} recordName="Fornecedor" back={back} />;
+function ReadCatalog({ catalog, request, id, editing }) {
+  const suffix = catalog === item && !editing ? '?saldos=1' : '';
+  const { result, retry, retainedData } = useApiRead(request, '/' + encodeURIComponent(id) + suffix,
+    { refreshOnResume: true, retainData: editing });
+  const title = editing ? 'Editar ' + catalog.title : 'Detalhes do ' + catalog.name;
+  if (editing && retainedData) return <CatalogEditor catalog={catalog} request={request}
+    initialRecord={retainedData} observed={result?.data} refreshError={result?.error} retry={retry} />;
+  if (result?.data) return <Details catalog={catalog} record={result.data} retry={retry} />;
+  if ([400, 404].includes(result?.error?.status)) {
+    return <AdminUnavailable title={title} recordName={catalog.record} back={adminListPaths[catalog.list]} />;
   }
-
-  return <AdminForm title={title} description="Dados cadastrais e canais de contato da empresa." back={back}
-    submitLabel={editing ? 'Salvar alterações' : 'Salvar cadastro'} preview={preview}>
-    <Card title="Identificação da empresa" description="Informações para localizar e relacionar o fornecedor às entradas.">
-      <FormGrid columns={2}>
-        <Field name="razaoSocial" label="Razão social" placeholder="Informar razão social" defaultValue={fornecedor?.razaoSocial} />
-        <Field name="nomeFantasia" label="Nome fantasia" placeholder="Informar nome fantasia" defaultValue={fornecedor?.nomeFantasia} />
-        <Field name="cnpj" label="CNPJ" placeholder="Informar CNPJ" defaultValue={fornecedor?.cnpj} />
-        <Field name="situacao" label="Situação cadastral no Rita" placeholder="Selecionar situação"
-          options={registrationStatuses} defaultValue={fornecedor?.situacao} />
-      </FormGrid>
-    </Card>
-    <Card title="Contato" description="Informações administrativas do fornecedor.">
-      <FormGrid columns={2}>
-        <Field name="email" label="E-mail" type="email" placeholder="Informar endereço de e-mail" defaultValue={fornecedor?.email} />
-        <Field name="telefone" label="Telefone" type="tel" placeholder="Informar telefone" defaultValue={fornecedor?.telefone} />
-      </FormGrid>
-    </Card>
-    <Card title="Endereço" description="Localização do estabelecimento.">
-      <FormGrid columns={2}>
-        <Field name="cep" label="CEP" inputMode="numeric" placeholder="Informar CEP" defaultValue={fornecedor?.cep} />
-        <Field name="logradouro" label="Logradouro" placeholder="Informar endereço" defaultValue={fornecedor?.logradouro} />
-        <Field name="numeroComplemento" label="Número / complemento" placeholder="Informar número e complemento" defaultValue={fornecedor?.numeroComplemento} />
-        <Field name="municipioUf" label="Município / UF" placeholder="Informar município e UF" defaultValue={fornecedor?.municipioUf} />
-      </FormGrid>
-    </Card>
-  </AdminForm>;
+  return <><AdminHeading title={title} /><Card><ReadStatus result={result} retry={retry} /></Card></>;
 }
 
-export function UserForm({ usuario, unidades = [], editing = false, preview = false }) {
-  const { userId } = useParams();
-  const title = editing ? 'Editar usuário' : 'Cadastrar usuário';
-  const back = adminListPaths.usuarios;
-
-  if (editing && !preview && !matchesRecord(usuario, userId)) {
-    return <AdminUnavailable title={title} recordName="Usuário" back={back} />;
-  }
-
-  return <AdminForm title={title} back={back} description={editing
-    ? 'Atualize os dados, o vínculo e o perfil da conta.' : 'Identificação, vínculo institucional e perfil de acesso.'}
-    submitLabel={editing ? 'Salvar alterações' : 'Salvar cadastro'} preview={preview}>
-    <Card title="Dados do usuário" description={editing ? 'Consulte e atualize as informações cadastrais.' : 'Identificação da conta individual.'}>
-      <FormGrid columns={2}>
-        <Field name="nomeCompleto" label="Nome completo" placeholder="Informar nome completo" defaultValue={usuario?.nomeCompleto} />
-        <Field name="email" label="E-mail institucional" type="email" placeholder="Informar endereço de e-mail" defaultValue={usuario?.email} />
-        <Field name="login" label="Identificação do usuário" placeholder="Informar identificador ou login" defaultValue={usuario?.login} />
-        <Field name="situacao" label="Situação da conta" placeholder="Selecionar situação" options={accountStatuses} defaultValue={usuario?.situacao} />
-      </FormGrid>
-    </Card>
-    <Card title="Vínculo e permissões" description="Atribua o perfil de acordo com as atividades do profissional.">
-      <FormGrid columns={2}>
-        <Field name="unidadeId" label="Unidade de saúde" placeholder="Selecionar unidade" options={recordOptions(unidades)}
-          defaultValue={usuario?.unidadeId} disabled={!unidades.length} />
-        <Field name="perfil" label="Perfil de acesso" placeholder="Selecionar perfil" options={profiles} defaultValue={usuario?.perfil} />
-        <Field name="registroProfissional" label="Registro profissional (quando aplicável)" placeholder="Informar conselho e número" defaultValue={usuario?.registroProfissional} />
-        <Field name="ufRegistro" label="UF do registro (quando aplicável)" placeholder="Selecionar UF" options={states} defaultValue={usuario?.ufRegistro} />
-      </FormGrid>
-    </Card>
-    <Card title={editing ? 'Segurança e acesso' : 'Acesso à conta'} description={editing
-      ? 'Recuperação de acesso da conta individual.' : 'Credenciais individuais e ativação segura.'}>
-      <p className="admin-form-note">{editing
-        ? 'A redefinição deve ser concluída pelo titular da conta, por um link seguro.'
-        : 'O usuário deverá definir sua própria senha no fluxo de ativação da conta.'}</p>
-      <div className="field">
-        <span className="field-label">{editing ? 'Redefinição de senha' : 'Convite de ativação'}</span>
-        <Button className="admin-form-account-action" variant={editing ? 'soft' : 'outline'} disabled>
-          {editing ? 'Enviar link de redefinição' : 'Enviar convite após cadastrar'}
-        </Button>
-      </div>
-    </Card>
-  </AdminForm>;
+export function CatalogRecord({ suppliers = false, editing = false, creating = false }) {
+  const catalog = suppliers ? supplier : item;
+  const request = useCatalogRequest(catalog);
+  const id = useParams()[catalog.param];
+  if (creating) return <CatalogEditor key={catalog.list} catalog={catalog} request={request} />;
+  return <ReadCatalog key={id + (editing ? '/edit' : '')} catalog={catalog} request={request} id={id} editing={editing} />;
 }

@@ -7,6 +7,9 @@
 /referencia telas atualizadas/
 /referencia telas revisão/
 
+# Backend legado em Django
+/backend/
+
 # Dependências locais
 node_modules/
 .venv/
@@ -16,6 +19,13 @@ venv/
 .env
 .env.*
 !.env.example
+!/backend-node/.env.test.example
+!/backend-node/.env.migrations.example
+!/backend-node/.env.migrations.test.example
+.pgpass
+pgpass.conf
+.pg_service.conf
+pg_service.conf
 
 # Caches e arquivos temporários
 __pycache__/
@@ -34,6 +44,7 @@ htmlcov/
 *.swo
 *~
 *.log
+/.rita-browser-probe-*/
 
 # Saídas de build
 dist/
@@ -43,3 +54,14 @@ build/
 
 # Backups
 *.zip
+*.dump
+*.backup
+*.sql.gz
+*.sql.bz2
+*.sql.zst
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm

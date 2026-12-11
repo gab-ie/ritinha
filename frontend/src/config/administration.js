@@ -18,11 +18,33 @@ export const stockControls = [
   { value: 'lote_validade', label: 'Controle por lote e validade' },
 ];
 
+export const stockUnits = [
+  { value: 'un', label: 'Unidade (un)' },
+  { value: 'cx', label: 'Caixa (cx)' },
+  { value: 'pct', label: 'Pacote (pct)' },
+  { value: 'fr', label: 'Frasco (fr)' },
+  { value: 'amp', label: 'Ampola (amp)' },
+  { value: 'kg', label: 'Quilograma (kg)' },
+  { value: 'g', label: 'Grama (g)' },
+  { value: 'l', label: 'Litro (L)' },
+  { value: 'ml', label: 'Mililitro (mL)' },
+  { value: 'm', label: 'Metro (m)' },
+];
+
 export const movementTypes = [
   { value: 'entrada', label: 'Entrada' },
   { value: 'saida', label: 'Saída' },
   { value: 'transferencia', label: 'Transferência' },
-  { value: 'ajuste', label: 'Ajuste' },
+];
+
+export const stockExitReasons = [
+  { value: 'consumo', label: 'Consumo' }, { value: 'perda', label: 'Perda' },
+  { value: 'avaria', label: 'Avaria' }, { value: 'vencimento', label: 'Vencimento' },
+];
+
+export const consumerSectors = [
+  { value: 'recepcao', label: 'Recepção' }, { value: 'enfermagem', label: 'Enfermagem' },
+  { value: 'medico', label: 'Medicina' }, { value: 'admin', label: 'Administração' },
 ];
 
 export const registrationStatuses = [
@@ -30,7 +52,9 @@ export const registrationStatuses = [
 ];
 
 export const accountStatuses = [
-  { value: 'ativa', label: 'Ativa' }, { value: 'inativa', label: 'Inativa' },
+  { value: 'pending', label: 'Aguardando ativação' },
+  { value: 'active', label: 'Ativa' },
+  { value: 'disabled', label: 'Desativada administrativamente' },
 ];
 
 export const states = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');

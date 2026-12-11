@@ -34,23 +34,20 @@ export const adminCreatePaths = {
 export const adminRecordPaths = {
   item: `${adminListPaths.estoque}/:itemId`,
   editItem: `${adminListPaths.estoque}/:itemId/editar`,
+  supplier: `${adminListPaths.fornecedores}/:fornecedorId`,
   editSupplier: `${adminListPaths.fornecedores}/:fornecedorId/editar`,
   editUser: `${adminListPaths.usuarios}/:userId/editar`,
-};
-
-export const adminPreviewPaths = {
-  item: `${adminListPaths.estoque}/detalhes`,
-  editItem: `${adminListPaths.estoque}/editar`,
-  editSupplier: `${adminListPaths.fornecedores}/editar`,
-  editUser: `${adminListPaths.usuarios}/editar`,
+  movement: `${adminListPaths.movimentacoes}/:movementId`,
 };
 
 const patientsPath = '/recepcao/pacientes';
 const patientPath = `${patientsPath}/:pacienteId`;
+const attendancesPath = '/recepcao/atendimentos';
 
 export const receptionPaths = {
   overview: sectors.recepcao.start,
-  attendances: '/recepcao/atendimentos',
+  attendances: attendancesPath,
+  attendance: `${attendancesPath}/:atendimentoId`,
   patients: patientsPath,
   newPatient: `${patientsPath}/novo`,
   patient: patientPath,
@@ -60,17 +57,17 @@ export const receptionPaths = {
 export const nursingPaths = {
   overview: sectors.enfermagem.start,
   queue: '/enfermagem/fila',
-  form: '/enfermagem/ficha/:atendimentoId?',
+  form: '/enfermagem/ficha/:triageId?',
   history: '/enfermagem/registros',
-  record: '/enfermagem/registros/:atendimentoId',
+  record: '/enfermagem/registros/:triageId',
 };
 
 export const medicalPaths = {
   overview: sectors.medico.start,
   queue: '/medico/fila',
-  form: '/medico/atendimento/:atendimentoId?',
+  form: '/medico/atendimento/:consultationId?',
   history: '/medico/historico',
-  record: '/medico/registro/:atendimentoId?',
+  record: '/medico/registro/:consultationId?',
 };
 
 export const triageDestinations = [

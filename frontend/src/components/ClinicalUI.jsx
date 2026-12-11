@@ -1,4 +1,5 @@
 import { generatePath } from 'react-router';
+import { displayCalendarInput, readFilterValues } from '../config/dates';
 import { Button, Card, DataTable, Empty, Field, Glyph, PageHead, Stats } from './UI';
 
 export function ClinicalHeading({ title, description, role, professional, action }) {
@@ -46,7 +47,8 @@ export function ClinicalFilters({ children, onFilter, submitLabel, summary, rese
 
   return <form className="clinical-filters" onSubmit={event => {
     event.preventDefault();
-    onFilter?.(Object.fromEntries(new FormData(event.currentTarget)));
+    const values = readFilterValues(event.currentTarget);
+    if (values) onFilter?.(values);
   }} onReset={() => onFilter?.({})}>
     {children}
     {submitLabel && <div className="clinical-filter-actions">
@@ -65,7 +67,8 @@ export function ClinicalSummary({ fields }) {
 export function ClinicalField({ name, label, value, readOnly, ...props }) {
   if (readOnly) return <div className={`clinical-read-field${props.multi ? ' clinical-read-field--long' : ''}`}>
     <span>{label}</span>
-    <p>{value === '' || value == null ? 'Não informado' : value}</p>
+    <p>{value === '' || value == null ? 'Não informado' : props.type === 'date' || props.type === 'datetime-local'
+      ? displayCalendarInput(value) : value}</p>
   </div>;
 
   return <Field name={name} label={label} defaultValue={value} {...props} />;
