@@ -4,9 +4,10 @@ import { useAuth } from '../auth/context';
 import { Button, Card, Field, FormGrid } from '../components/UI';
 import { AdminForm, AdminHeading, AdminRecordLink, AdminUnavailable } from '../components/AdminUI';
 import { categories, optionLabel, registrationStatuses, states, stockControls, stockUnits } from '../config/administration';
-import { adminListPaths, adminRecordPaths } from '../config/navigation';
+import { adminCreatePaths, adminListPaths, adminRecordPaths } from '../config/navigation';
 import { displayCalendarInput } from '../config/dates';
 import { AdminList } from './Admin';
+import { StockPositions } from './AdminStockRead';
 import { displayCnpj, displayMinimum, displayPhone, displayPostalCode, inventoryPayload } from './inventory-fields';
 import { useApiRead } from './useAttendanceRead';
 
@@ -47,7 +48,7 @@ const item = {
       { name: 'unidade', label: 'Unidade de medida', options: stockUnits, required: true },
       { name: 'descricao', label: 'Descrição' },
     ] },
-    { title: 'Controle de estoque', note: 'Saldos e lotes estarão disponíveis com as movimentações.', fields: [
+    { title: 'Controle de estoque', fields: [
       { name: 'estoqueMinimo', label: 'Estoque mínimo', hint: 'Até 3 casas decimais para unidades fracionáveis',
         inputMode: 'decimal', format: displayMinimum },
       { name: 'controleLoteValidade', label: 'Controle de lote / validade', options: stockControls, required: true, initial: 'nenhum' },
@@ -81,7 +82,7 @@ export function CatalogList({ suppliers = false }) {
   const request = useCatalogRequest(catalog);
   const [filters, setFilters] = useState({});
   const [page, setPage] = useState(1);
-  const query = new URLSearchParams({ ...filters, page });
+  const query = new URLSearchParams({ ...filters, page, ...(suppliers ? {} : { saldos: '1' }) });
   const { result, retry } = useApiRead(request, '?' + query, { refreshOnResume: true });
   const data = result?.data;
   const last = Math.max(1, Math.ceil((data?.total ?? 0) / (data?.limit ?? 20)));
@@ -120,8 +121,17 @@ function Details({ catalog, record, retry }) {
     {state?.message && <p className="helper-banner" role="status">{state.message}</p>}
     {catalog.groups.map(group => <Card key={group.title} title={group.title}>
       <DetailFields fields={group.fields.map(field => [field.label, displayField(field, record[field.name])])} />
-      {group.note && <p className="admin-form-note">{group.note}</p>}
     </Card>)}
+    {catalog === item && <>
+      <Card title="Saldos da unidade" description={record.saldoFisico === null ? 'Nenhuma movimentação registrada para este item.' : undefined}>
+        <DetailFields fields={[
+          ['Saldo físico total', record.saldoFisico == null ? null : displayMinimum(record.saldoFisico) + ' ' + record.unidade],
+          ['Saldo disponível total', record.saldoDisponivel == null ? null : displayMinimum(record.saldoDisponivel) + ' ' + record.unidade],
+          ['Validade mais próxima', displayCalendarInput(record.validadeMaisProxima) || null],
+        ]} />
+      </Card>
+      <StockPositions itemId={record.id} />
+    </>}
     <Card title="Registro no Rita">
       <DetailFields fields={[
         ['Criado em', displayCalendarInput(record.createdAt)],
@@ -131,6 +141,8 @@ function Details({ catalog, record, retry }) {
         <Button variant="outline" to={adminListPaths[catalog.list]}>Voltar à listagem</Button>
         <Button variant="outline" data-session-control onClick={retry}>Atualizar detalhes</Button>
         <AdminRecordLink path={catalog.edit} param={catalog.param} id={record.id}>Editar {catalog.name}</AdminRecordLink>
+        {catalog === item && record.situacao === 'ativo' && <Button
+          to={adminCreatePaths.movimentacoes + '?' + new URLSearchParams({ itemId: record.id })}>Nova movimentação</Button>}
       </div>
     </Card>
   </>;
@@ -201,13 +213,13 @@ function CatalogEditor({ catalog, request, initialRecord, observed, refreshError
             defaultValue={original[field.name] ?? initial ?? ''}
             onBlur={format && (event => { event.target.value = format(event.target.value); })} />)}
       </FormGrid>
-      {group.note && <p className="admin-form-note">{group.note}</p>}
     </Card>)}
   </AdminForm>;
 }
 
 function ReadCatalog({ catalog, request, id, editing }) {
-  const { result, retry, retainedData } = useApiRead(request, '/' + encodeURIComponent(id),
+  const suffix = catalog === item && !editing ? '?saldos=1' : '';
+  const { result, retry, retainedData } = useApiRead(request, '/' + encodeURIComponent(id) + suffix,
     { refreshOnResume: true, retainData: editing });
   const title = editing ? 'Editar ' + catalog.title : 'Detalhes do ' + catalog.name;
   if (editing && retainedData) return <CatalogEditor catalog={catalog} request={request}

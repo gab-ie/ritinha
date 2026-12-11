@@ -6,15 +6,16 @@ export function useAttendanceRead(path, options) {
   return useApiRead(requestAttendances, path, options);
 }
 
-export function useApiRead(request, path, { refreshOnResume = false, retainData = false } = {}) {
+export function useApiRead(request, path, { refreshOnResume = false, retainData = false, refreshKey } = {}) {
   const { state } = useAuth();
   const readRevision = refreshOnResume ? state.readRevision : undefined;
   const [result, setResult] = useState(null);
   const [lastSuccess, setLastSuccess] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  const query = useMemo(() => ({ path, attempt, readRevision }), [path, attempt, readRevision]);
+  const query = useMemo(() => ({ path, attempt, readRevision, refreshKey }), [path, attempt, readRevision, refreshKey]);
 
   useEffect(() => {
+    if (query.path === null) return;
     const abort = new AbortController();
     request(query.path, { signal: abort.signal }).then(
       data => {

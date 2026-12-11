@@ -42,4 +42,5 @@ export const authApi = {
   consultations: (path, options) => request(`/api/consultations${path}`, options),
   suppliers: (path, options) => request(`/api/suppliers${path}`, options),
   stockItems: (path, options) => request(`/api/stock-items${path}`, options),
+  stock: (path, options) => request(`/api/stock${path}`, options),
 };

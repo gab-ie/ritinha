@@ -20,10 +20,16 @@ function createInventoryRouter({ config, getAuthContext }, kind) {
         const permission = catalog.permission + '.' + operation;
         const writing = action === 'create' || action === 'update';
         return [requirePermission(permission), ...(writing ? [requireCsrf, requireJson] : []), async (req, res) => {
-            if (action !== 'list') acceptFields(req.query, [], 'INVENTORY_FIELDS_NOT_ALLOWED');
+            const query = { ...req.query };
+            const balances = !writing && kind === 'stockItems' && Object.hasOwn(query, 'saldos');
+            if (balances) {
+                if (query.saldos !== '1') return reject(res, 400, 'INVALID_STOCK_QUERY', 'Use saldos=1 para incluir os saldos.');
+                delete query.saldos;
+            }
+            if (action !== 'list') acceptFields(query, [], 'INVENTORY_FIELDS_NOT_ALLOWED');
             const { User } = await getAuthContext();
             const record = await runCatalog(User, catalog, action, permission, res.locals.auth, {
-                id: req.params.id, query: req.query, body: req.body
+                id: req.params.id, query, body: req.body, balances
             });
             if (action === 'create') res.location(req.baseUrl + '/' + record.id);
             res.status(action === 'create' ? 201 : 200).json(record);

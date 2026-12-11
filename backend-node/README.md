@@ -620,3 +620,81 @@ Em 10/12/2026 passaram **232 testes**. Foram 42 testes unitários de backend, 13
 A Entrega 7.2 deverá definir lotes, locais, saldos, movimentações e o vínculo entre entradas e fornecedores. Antes de permitir uma mudança de situação ou unidade com movimentações existentes, a transação deverá verificar lotes ativos, saldo físico e disponível, reservas e operações pendentes conforme as regras então definidas. A desativação deverá impedir novos lançamentos incompatíveis preservando as referências históricas. A reativação deverá verificar a configuração de unidade, lote e validade aplicável. Compras, faturamento, gestão financeira, consultas fiscais externas e análise de conformidade regulatória integral ficam fora do escopo acadêmico desta entrega.
 
 A branch é `feature/backend-node` e o HEAD é `5cc053cc6059463fc214850242526e1a47d1fca6`. A implementação está na árvore de trabalho com índice vazio. O Git registra 24 commits alcançáveis no repositório e 19 após `d4e8dba`, a base técnica do frontend. Nenhum commit, merge ou push foi feito nesta entrega. A validação manual da responsável precede o próximo commit.
+
+
+## Entrega 7.2 — Lotes, saldos e movimentações
+
+### Referências e escopo
+
+- O FAQ da BNAFAR separa posição de estoque e saída por movimentação ou perda. A Portaria GM/MS nº 5.713, de 9/12/2024, publicada no DOU de 17/12/2024, inclui identificação, lote, validade, quantidade e motivo da saída nos modelos federais. O portal de legislação da BNAFAR e o FAQ atualizado continuam referenciando esse ato para os registros descritos. O Rita aplica esses princípios à rastreabilidade administrativa de uma unidade acadêmica. O sistema mantém contratos próprios e não transmite dados ao SUS. [FAQ da BNAFAR](https://www.gov.br/saude/pt-br/composicao/sectics/daf/bnafar/faq/faq/quais-sao-os-registros-que) · [Texto publicado no DOU](https://ses.sp.bvs.br/wp-content/uploads/2024/12/U_PT-MS-GM-5713_091224.pdf#page=1) · [Legislação BNAFAR](https://www.gov.br/saude/pt-br/composicao/sectics/daf/bnafar/legislacao)
+- O portal do Hórus e o FAQ do Módulo Básico descrevem a localização física de armazenamento e o departamento consumidor como conceitos distintos. São referências funcionais do Hórus. A portaria prevê a transição para o e-SUS AF. O projeto reutiliza a distinção entre armazenamento e consumo para os fluxos internos. [Sistema Hórus](https://www.gov.br/saude/pt-br/composicao/sectics/daf/horus) · [FAQ do Módulo Básico](https://www.gov.br/saude/pt-br/composicao/sectics/daf/horus/modulo-basico/faq/)
+- As telas de Estoque e Movimentações e as imagens locais do protótipo já previam tipo, produto, quantidade, origem, destino, fornecedor, lote, validade, setor consumidor e referência. Os seletores de origem e destino não nomeavam locais operacionais. A entrega interpreta esses seletores como dois locais controlados da mesma unidade, `Estoque principal` e `Estoque de apoio`. A migration insere somente esses locais. Os quatro setores existentes podem receber saídas para consumo. Seus nomes não criam estoques paralelos. Ajuste aparece apenas no protótipo anterior e fica para um fluxo posterior de correção formal. [Formulário](../frontend/src/pages/AdminMovement.jsx) · [Opções](../frontend/src/config/administration.js)
+
+### Modelo, identidade e consistência
+
+A décima segunda migration usa SQL pela conexão Sequelize existente. Mantém as chaves, permissões e entidades do catálogo. [Migration](migrations/20261210040000-create-stock-movements.js) · [Catálogo da Entrega 7.1](migrations/20261210030000-create-inventory-catalog.js)
+
+| Estrutura | Campos e restrições principais |
+| --- | --- |
+| `stock_locations` | UUID, código e nome únicos. Duas localizações controladas. Leitura pelo papel de aplicação |
+| `stock_lots` | UUID, item obrigatório com FK restritiva, número opcional de até 80 caracteres, validade `DATE` e criação `TIMESTAMPTZ`. Chave composta item e UUID garante a correspondência no movimento |
+| `stock_movements` | UUID, tipo, item, lote, unidade confirmada, quantidade `NUMERIC`, local de origem e/ou destino, fornecedor de entrada, motivo, setor, referência de até 100 caracteres, observação de até 500, ator e horário `TIMESTAMPTZ`. FKs restritivas e CHECKs por operação. Chave única de reenvio por ator |
+| `stock_positions` | View que calcula quantidade física e disponível por item, lote e local com as contribuições dos movimentos |
+| `stock_movement_events` | Marcador privado obrigatório, com FK e PK do movimento. Ator, horário, tipo, quantidade, locais e motivo permanecem no movimento imutável |
+
+Para item que controla número, a identidade é item mais número de lote. O número preserva grafia e zeros, com espaços das extremidades removidos. O mesmo número no mesmo item exige a mesma validade. O mesmo número em itens diferentes pode ser usado. Controle apenas de validade agrupa por item e data. Sem controle, existe um agrupamento por item com número e validade nulos. Os dois índices únicos também protegem inserções simultâneas. Lote e validade ficam fixos após a entrada e a conta da aplicação tem somente inserção e leitura de lotes. [Lotes e índices](migrations/20261210040000-create-stock-movements.js#L17)
+
+A convenção acadêmica considera vencido o lote cuja data civil é anterior ao dia operacional em `America/Sao_Paulo`. O lote com validade no próprio dia ainda está elegível para as operações normais do sistema. A validade é armazenada como `DATE` e devolvida em `AAAA-MM-DD`, independentemente do fuso do navegador. Essa convenção define a elegibilidade administrativa no Rita. A aptidão de um material para uso real exige critérios próprios. [Validação no banco](migrations/20261210040000-create-stock-movements.js#L87)
+
+O saldo físico soma entradas e entradas por transferência e subtrai saídas e origens de transferência. São duas contribuições da mesma linha no histórico. O disponível exclui quantidade física vencida. A passagem do tempo muda a elegibilidade e conserva a quantidade física. Uma posição nunca movimentada fica ausente. Posições movimentadas e esgotadas conservam o zero calculado. A soma usa `NUMERIC` e retorna texto decimal exato. Cada movimento exige quantidade maior que zero, com até nove dígitos inteiros e três casas decimais. As unidades indivisíveis exigem valores inteiros, e a API recusa excesso de precisão antes de gravar. A view evita sincronização de uma segunda fonte de saldo e é proporcional ao volume acadêmico. [Posições derivadas](migrations/20261210040000-create-stock-movements.js#L73) · [Totais do catálogo](src/services/inventory.js)
+
+### Operações, API e segurança
+
+| Operação | Campos específicos e regra |
+| --- | --- |
+| Entrada | Destino, fornecedor ativo e metadados exigidos pelo item. Cria ou reutiliza o lote compatível e recusa vencidos |
+| Saída para consumo | Origem, agrupamento e setor consumidor. Exige saldo suficiente e elegibilidade |
+| Baixa administrativa | Origem, agrupamento, motivo de perda, avaria ou vencimento e justificativa. A baixa por vencimento exige data já vencida |
+| Transferência | Origem e destino distintos, mesmo item e lote, quantidade disponível. Uma operação conserva o total físico da unidade |
+
+A ordem de bloqueios é conta, sessão, item e, na entrada, fornecedor. O item serializa operações concorrentes sobre seus lotes e saldos. A própria inserção aciona as verificações de saldo, lote, estoque ativo e fornecedor. O banco exige `READ COMMITTED` para que a consulta após o bloqueio veja a operação concorrente já confirmada. A alteração de unidade ou controle de lote e validade é bloqueada após a primeira movimentação. A inativação de item exige saldo físico zerado. A inativação de fornecedor preserva entradas anteriores. A autoria fica vinculada por UUID. O detalhe consulta os nomes atualmente cadastrados. [Bloqueios e validações](migrations/20261210040000-create-stock-movements.js#L87) · [Serviço](src/services/stock-movements.js)
+
+A confirmação usa UUID `chave` por ator e a impressão SHA-256 dos campos normalizados. O mesmo pedido retorna a movimentação existente. Uma chave reaproveitada com conteúdo diferente retorna conflito. O frontend conserva a confirmação e a chave em memória se a resposta for inconclusiva. Depois de fechar ou recarregar a página, consulte o histórico antes de iniciar outro registro. Movimentação e marcador de auditoria nascem na mesma transação. O papel de aplicação pode consultar o histórico e inserir as colunas fornecidas pelo serviço. Não pode ler a auditoria nem alterar ou apagar movimentos. A reversão recusa esquemas com lotes ou movimentos registrados. [Idempotência](src/services/stock-movements.js#L128) · [Auditoria, grants e reversão](migrations/20261210040000-create-stock-movements.js)
+
+| Endpoint | Contrato |
+| --- | --- |
+| `GET /api/stock/locations` | Lista os locais controlados |
+| `GET /api/stock/lots` | Lotes por `q`, `itemId`, `page` e `limit` |
+| `GET /api/stock/positions` | Posições por `q`, `itemId`, `localId`, `loteId`, `comSaldo=1`, `page` e `limit` |
+| `GET /api/stock/movements` | Histórico por `q`, `itemId`, `localId`, `tipo`, `dataInicial`, `dataFinal`, `page` e `limit` |
+| `GET /api/stock/movements/:id` | Detalhe com responsável, fornecedores e locais aplicáveis, motivo e referência |
+| `POST /api/stock/movements/{entrada,saida,transferencia}` | Exige `itemId`, `quantidade` como texto decimal, `unidadeEsperada` e `chave`. Aceita `referencia` e `observacao`. Usa `localOrigemId`, `localDestinoId`, `loteId`, `fornecedorId`, `numeroLote`, `validade`, `motivoSaida` e `setorConsumidor` conforme a operação. Retorna `201` ao criar, `200` ao repetir e `409` para conflitos de operação |
+| `GET /api/stock-items[/:id]?saldos=1` | Acrescenta `saldoFisico`, `saldoDisponivel` e `validadeMaisProxima`. O contrato sem a opção permanece válido |
+
+Os resultados paginados têm `items`, `total`, `page` e `limit`. A página padrão tem 20 itens e o limite é 50. As listas usam desempate estável por UUID. O período do histórico refere-se a datas operacionais civis com ambos os dias inclusos. A pesquisa é por trecho literal do nome, código e número do lote, conforme o recurso. O histórico também pesquisa a referência. O middleware aplica as permissões existentes do catálogo e das movimentações. A autenticação exige sessão válida e revalidada na transação. Escritas exigem origem permitida e CSRF. Os três perfis assistenciais são recusados. [Router](src/http/stock.js) · [Permissões](src/config/permissions.js#L36) · [Consultas paginadas](src/services/stock-movements.js#L179)
+
+### Interface e verificação
+
+Estoque mostra totais e posição por local, lote e validade. As movimentações usam o formulário do protótipo, revisão em duas etapas e histórico pesquisável com detalhe. As consultas atualizam na abertura, na revalidação ao voltar à aba e pelos controles de atualização. Os valores não salvos ficam em memória. Datas e horas aparecem em português em formato de 24 horas, com quantidades em vírgula decimal e unidades explícitas. A revisão avaliou estados de carregamento e indisponibilidade, zero, lote ausente, navegação e largura móvel. [Catálogo](../frontend/src/pages/AdminForms.jsx) · [Histórico e posições](../frontend/src/pages/AdminStockRead.jsx) · [Formulário e confirmação](../frontend/src/pages/AdminMovement.jsx)
+
+Em 10/12/2026 passaram **246 testes**, com 191 no backend, 46 no frontend e nove cenários no Chrome. Os 232 testes anteriores foram preservados. A integração confirmou reversão vazia e protegida, precisão, validade inclusiva do dia operacional, saldos após vencimento, concorrência, idempotência, autorização, revogação, privilégios e rollback diante de falha na auditoria. Os dois cenários novos no Chrome usaram a API real, em 1366 px e 390 px, para cadastrar fornecedor e item, registrar entrada, transferir, recusar saldo insuficiente, registrar saída e consultar saldos e histórico após recarga. Também verificaram preservação do formulário ao retornar à aba e ausência de dados cadastrais no armazenamento web. Lint, build de produção, sintaxe JavaScript e verificação de diff passaram. As verificações de banco usaram apenas esquemas descartáveis de `rita_test`, com dados sintéticos. A validação manual da responsável está pendente. [Integração](tests/integration/stock.integration.js) · [Chrome](tests/fixtures/stock-browser.js)
+
+#### Roteiro manual
+
+Após as suítes, uma consulta somente de leitura em `rita_test` confirmou zero esquemas de teste, objetos de estoque ou funções residuais. As doze migrations seguem pendentes no esquema público de teste.
+
+1. Abra a API e o frontend com contas sintéticas em um esquema descartável de `rita_test`. Cadastre um fornecedor e um material administrativo em kg com controle de lote e validade.
+2. No Estoque, confira que o item recém-cadastrado ainda não tem posição. Registre entrada de `10,125 kg` no Estoque principal para o lote `LT-001` com validade futura. Confirme o fornecedor, os saldos e a data civil no detalhe.
+3. Transfira `3,125 kg` para o Estoque de apoio. Confirme o mesmo lote e total físico de `10,125 kg`. Tente retirar `4 kg` do apoio para consumo e confira a recusa por saldo insuficiente. Registre `0,125 kg` para consumo da Administração. Confira `7 kg` no principal, `3 kg` no apoio e `10 kg` de total físico.
+4. Pesquise o material no histórico e filtre pelo tipo, período e local. Abra o detalhe, recarregue e confira a autoria e os vínculos. Inicie outro registro, troque de aba e confira a preservação do formulário.
+5. Tente editar a unidade ou o controle após o primeiro registro, inativar o item com saldo positivo e registrar entrada com fornecedor inativo. Confira as recusas e a preservação do histórico. Repita a navegação em largura móvel e verifique a recusa de acesso dos três perfis assistenciais.
+
+### Arquivos e limites
+
+- Backend. [Migration](migrations/20261210040000-create-stock-movements.js), [serviço de movimentações](src/services/stock-movements.js), [router](src/http/stock.js), [cadastros](src/services/inventory.js), [validação de campos](src/services/inventory-fields.js), [router do catálogo](src/http/inventory.js), [app](src/app.js), [servidor](src/server.js) e [comando de integração](package.json).
+- Frontend. [Admin](../frontend/src/pages/Admin.jsx), [formulários de catálogo](../frontend/src/pages/AdminForms.jsx), [movimentação](../frontend/src/pages/AdminMovement.jsx), [histórico e posições](../frontend/src/pages/AdminStockRead.jsx), [leitura revalidada](../frontend/src/pages/useAttendanceRead.js), [formatação](../frontend/src/pages/inventory-fields.js), [opções](../frontend/src/config/administration.js), [rotas](../frontend/src/config/routes.jsx), [navegação](../frontend/src/config/navigation.js), [cliente](../frontend/src/auth/api.js), [provedor](../frontend/src/auth/AuthProvider.jsx) e [controlador de sessão](../frontend/src/auth/session-controller.js).
+- Verificação. [Integração PostgreSQL](tests/integration/stock.integration.js), [fluxo no Chrome](tests/fixtures/stock-browser.js), [cenários anteriores do catálogo](tests/fixtures/inventory-browser.js), [executor Chrome](tests/integration/attendance-resume.browser.js) e [formatação no frontend](../frontend/tests/inventory-fields.test.js).
+
+Estornos, correções formais, movimentos retroativos, bloqueio de lotes e cadastro de locais pela interface ficam pendentes. A Entrega 7.3 pode usar as posições, o histórico e os códigos de operação para definir alertas e indicadores da Visão Geral e relatórios. A implementação é acadêmica e administrativa. Integrações governamentais, dispensação, operações clínicas, compras, faturamento e gestão financeira ficam fora do escopo.
+
+A branch permanece `feature/backend-node`, com HEAD em `bf48ce7b0e57f5b728258f002845d9b1cc140789`. As alterações ficam na árvore de trabalho e o índice está vazio. A validação manual da responsável antecede o vigésimo primeiro commit.

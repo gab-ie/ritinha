@@ -35,7 +35,16 @@ export const movementTypes = [
   { value: 'entrada', label: 'Entrada' },
   { value: 'saida', label: 'Saída' },
   { value: 'transferencia', label: 'Transferência' },
-  { value: 'ajuste', label: 'Ajuste' },
+];
+
+export const stockExitReasons = [
+  { value: 'consumo', label: 'Consumo' }, { value: 'perda', label: 'Perda' },
+  { value: 'avaria', label: 'Avaria' }, { value: 'vencimento', label: 'Vencimento' },
+];
+
+export const consumerSectors = [
+  { value: 'recepcao', label: 'Recepção' }, { value: 'enfermagem', label: 'Enfermagem' },
+  { value: 'medico', label: 'Medicina' }, { value: 'admin', label: 'Administração' },
 ];
 
 export const registrationStatuses = [

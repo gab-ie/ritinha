@@ -1,4 +1,5 @@
 import { formatPatientField } from './patient-fields.js';
+import { displayCalendarDate } from '../config/dates.js';
 
 export function displayCnpj(value) {
   const trimmed = value?.trim();
@@ -10,6 +11,12 @@ export function displayCnpj(value) {
 export const displayPhone = value => formatPatientField('phone', value);
 export const displayPostalCode = value => formatPatientField('postalCode', value);
 export const displayMinimum = value => value?.replace('.', ',');
+export const parseInventoryDecimal = value => /^\d{1,9}(?:[,.]\d{1,3})?$/.test(value) ? value.replace(',', '.') : null;
+
+export function lotLabel(record) {
+  const number = record.numeroLote ?? 'Sem número de lote';
+  return record.validade ? number + ' · ' + displayCalendarDate(record.validade) : number;
+}
 
 export function inventoryPayload(entries, original = {}) {
   const changes = {};
@@ -18,10 +25,11 @@ export function inventoryPayload(entries, original = {}) {
     if (value === (original[field] ?? '')) continue;
     changes[field] = value || null;
     if (field === 'estoqueMinimo' && value) {
-      if (!/^\d{1,9}(?:[,.]\d{1,3})?$/.test(value)) {
+      const amount = parseInventoryDecimal(value);
+      if (amount === null) {
         throw new RangeError('Informe o estoque mínimo com até nove dígitos inteiros e três casas decimais, sem separador de milhar.');
       }
-      changes[field] = value.replace(',', '.');
+      changes[field] = amount;
     }
   }
   return changes;

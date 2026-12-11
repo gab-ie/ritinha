@@ -126,15 +126,43 @@ async function writeRecord(User, catalog, actorId, id, input, transaction) {
     return saved;
 }
 
-async function runCatalog(User, catalog, action, permission, auth, { id, query, body }) {
+async function addBalances(User, records, transaction) {
+    if (!records.length) return records;
+    const rows = await select(User, `
+        SELECT p.item_id AS id, trim_scale(sum(p.physical))::text AS "saldoFisico",
+               trim_scale(sum(p.available))::text AS "saldoDisponivel",
+               min(l.expires_on) FILTER (WHERE p.available > 0)::text AS "validadeMaisProxima"
+        FROM ${tableName(User, 'stock_positions')} p
+        JOIN ${tableName(User, 'stock_lots')} l ON l.id = p.lot_id
+        WHERE p.item_id = ANY($ids::uuid[]) GROUP BY p.item_id
+    `, { ids: records.map(record => record.id) }, transaction);
+    const balances = new Map(rows.map(row => [row.id, row]));
+    return records.map(record => ({ ...record, saldoFisico: null, saldoDisponivel: null, validadeMaisProxima: null,
+        ...balances.get(record.id) }));
+}
+
+async function runCatalog(User, catalog, action, permission, auth, { id, query, body, balances }) {
     const target = id === undefined ? undefined : validateId(id, 'Identificador do cadastro');
     try {
-        return await withActor(User, auth, permission, transaction => {
-            if (action === 'list') return listRecords(User, catalog, query, transaction);
-            if (action === 'detail') return getRecord(User, catalog, target, transaction);
+        return await withActor(User, auth, permission, async transaction => {
+            if (action === 'list') {
+                const result = await listRecords(User, catalog, query, transaction);
+                if (balances) result.items = await addBalances(User, result.items, transaction);
+                return result;
+            }
+            if (action === 'detail') {
+                const record = await getRecord(User, catalog, target, transaction);
+                return balances ? (await addBalances(User, [record], transaction))[0] : record;
+            }
             return writeRecord(User, catalog, auth.user.id, target, body, transaction);
         });
     } catch (error) {
+        if (error.original?.constraint === 'stock_item_history') {
+            throw new AttendanceError(409, 'STOCK_ITEM_HISTORY', 'A unidade e o controle de lote e validade ficam fixos após a primeira movimentação.');
+        }
+        if (error.original?.constraint === 'stock_item_has_balance') {
+            throw new AttendanceError(409, 'STOCK_ITEM_HAS_BALANCE', 'O item tem saldo físico e precisa permanecer ativo.');
+        }
         if (error.original?.code === '23505' && error.original.constraint === catalog.duplicate) {
             throw new AttendanceError(409, 'INVENTORY_IDENTIFIER_IN_USE', catalog.duplicateMessage);
         }
@@ -142,4 +170,4 @@ async function runCatalog(User, catalog, action, permission, auth, { id, query, 
     }
 }
 
-module.exports = { runCatalog };
+module.exports = { runCatalog, tableName, select, withActor, escapePattern };

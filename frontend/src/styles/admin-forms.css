@@ -196,6 +196,33 @@
   overflow-wrap: anywhere;
 }
 
+.admin-table-estoque .data-table {
+  min-width: 1060px;
+}
+
+.admin-table-movimentacoes .data-table,
+.admin-table-positions .data-table {
+  min-width: 820px;
+}
+
+:is(.admin-table-estoque, .admin-table-movimentacoes, .admin-table-positions) :is(th, td) {
+  min-width: 100px;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.admin-table-estoque :is(th, td):first-child,
+.admin-table-movimentacoes :is(th, td):nth-child(3) {
+  min-width: 155px;
+}
+
+.admin-table-estoque td:nth-child(n+3):nth-child(-n+7),
+.admin-table-movimentacoes td:is(:first-child, :nth-child(4)),
+.admin-table-positions td:nth-child(n+3):nth-child(-n+5),
+:is(.admin-table-estoque, .admin-table-movimentacoes) .data-table .button {
+  white-space: nowrap;
+}
+
 .admin-table .data-table th {
   color: var(--muted);
   background: var(--admin-surface);

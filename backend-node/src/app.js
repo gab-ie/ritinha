@@ -24,6 +24,7 @@ function createApp(authRouter, usersRouter, patientsRouter, attendancesRouter, t
     if (consultationsRouter) app.use('/api/consultations', consultationsRouter);
     if (inventory.suppliers) app.use('/api/suppliers', inventory.suppliers);
     if (inventory.stockItems) app.use('/api/stock-items', inventory.stockItems);
+    if (inventory.stock) app.use('/api/stock', inventory.stock);
     app.use(express.json({ limit: '100kb' }));
 
     app.get('/api/health', (req, res) => {

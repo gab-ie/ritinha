@@ -71,5 +71,6 @@ export function AuthProvider({ children }) {
     requestConsultations: controller.requestConsultations,
     requestSuppliers: controller.requestSuppliers,
     requestStockItems: controller.requestStockItems,
+    requestStock: controller.requestStock,
   }}>{children}</AuthContext.Provider>;
 }

@@ -20,6 +20,7 @@ const { createPatientsRouter } = require('../../src/http/patients');
 const { createTriagesRouter } = require('../../src/http/triages');
 const { createConsultationsRouter } = require('../../src/http/consultations');
 const { createInventoryRouter } = require('../../src/http/inventory');
+const { createStockRouter } = require('../../src/http/stock');
 const { defineAttendance } = require('../../src/models/attendance');
 const { definePatient } = require('../../src/models/patient');
 const { defineTriage } = require('../../src/models/triage');
@@ -28,6 +29,7 @@ const { defineUser } = require('../../src/models/user');
 const { hashPassword } = require('../../src/services/passwords');
 const { createSessions } = require('../../src/services/sessions');
 const { verifyInventory } = require('../fixtures/inventory-browser');
+const { verifyStock } = require('../fixtures/stock-browser');
 
 async function until(read, description) {
     const deadline = Date.now() + 8000;
@@ -593,7 +595,8 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                     app = createApp(createAuthRouter(auth), null, createPatientsRouter(auth),
                         createAttendancesRouter(auth), createTriagesRouter(auth), createConsultationsRouter(auth), {
                             suppliers: createInventoryRouter(auth, 'suppliers'),
-                            stockItems: createInventoryRouter(auth, 'stockItems')
+                            stockItems: createInventoryRouter(auth, 'stockItems'),
+                            stock: createStockRouter(auth)
                         });
                     async function login(username) {
                         const headers = { Origin: origin, 'Content-Type': 'application/json' };
@@ -653,6 +656,11 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                     for (const mobile of [false, true]) {
                         await t.test('fornecedores e estoque com API real no Chrome ' + (mobile ? 'móvel' : 'desktop'), async () => {
                             await withChrome(executable, browser => verifyInventory(browser, origin, { login, until, mobile, interceptRead }));
+                        });
+                    }
+                    for (const mobile of [false, true]) {
+                        await t.test('cadastro, entrada, transferência, saída, saldos e histórico no Chrome ' + (mobile ? 'móvel' : 'desktop'), async () => {
+                            await withChrome(executable, browser => verifyStock(browser, origin, { login, until, mobile, interceptRead }));
                         });
                     }
                 } finally {

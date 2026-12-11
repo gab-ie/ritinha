@@ -5,8 +5,8 @@ export function AdminHeading({ title, description }) {
   return <PageHead title={title} description={description} kicker={false} />;
 }
 
-export function AdminTable({ label, columns, rows = [], title, description, icon = null }) {
-  return <div className="admin-table">
+export function AdminTable({ label, columns, rows = [], title, description, icon = null, className = '' }) {
+  return <div className={`admin-table ${className}`.trim()}>
     <DataTable scrollLabel={label} columns={columns} empty={!rows.length && <Empty title={title} description={description} icon={icon} />}>
       {rows.length > 0 && rows.map(({ id, cells }) => <tr key={id}>
         {cells.map((cell, index) => <td key={columns[index]}>{cell ?? '—'}</td>)}

@@ -126,7 +126,7 @@ async function verifyInventory({ send, evaluate, target, paths }, origin, { logi
         } else {
             assert.equal(saved.estoqueMinimo, '0');
             assert.equal(Object.hasOwn(saved, 'saldo'), false);
-            await text('Saldos e lotes estarão disponíveis com as movimentações.');
+            await text('Nenhuma movimentação registrada para este item.');
         }
         await assertViewport();
         await click('Voltar à listagem');
@@ -144,7 +144,7 @@ async function verifyInventory({ send, evaluate, target, paths }, origin, { logi
         assert.deepEqual(await evaluate(async () => (await indexedDB.databases()).map(database => database.name)), []);
 
         if (!mobile) {
-            const unavailable = interceptRead('/api/' + api + '?page=1', { status: 503 });
+            const unavailable = interceptRead('/api/' + api + '?page=1' + (fields.cnpj ? '' : '&saldos=1'), { status: 503 });
             await visit(listPath);
             await until(unavailable.started, 'simular indisponibilidade da lista');
             await unavailable.release();

@@ -14,6 +14,7 @@ const { createTriagesRouter } = require('./http/triages');
 const { defineConsultation } = require('./models/consultation');
 const { createConsultationsRouter } = require('./http/consultations');
 const { createInventoryRouter } = require('./http/inventory');
+const { createStockRouter } = require('./http/stock');
 const { createSessions, SessionStoreError } = require('./services/sessions');
 
 function start() {
@@ -68,7 +69,8 @@ function start() {
     const app = createApp(createAuthRouter(http), createUsersRouter(http), createPatientsRouter(http),
         createAttendancesRouter(http), createTriagesRouter(http), createConsultationsRouter(http), {
             suppliers: createInventoryRouter(http, 'suppliers'),
-            stockItems: createInventoryRouter(http, 'stockItems')
+            stockItems: createInventoryRouter(http, 'stockItems'),
+            stock: createStockRouter(http)
         });
     const signals = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
     const stop = () => server.close();

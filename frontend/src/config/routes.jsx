@@ -5,10 +5,11 @@ import { NursingOverview, TriageForm, TriageHistory } from '../pages/Nursing';
 import { TriageQueue } from '../pages/TriageQueue';
 import { MedicalOverview, MedicalQueue, MedicalHistory } from '../pages/Medical';
 import { MedicalRecord } from '../pages/MedicalRecord';
-import { AdminOverview, AdminList, Reports } from '../pages/Admin';
+import { AdminOverview, Reports } from '../pages/Admin';
 import { CatalogList, CatalogRecord } from '../pages/AdminForms';
 import { UserForm, UserList } from '../pages/AdminUsers';
 import { NewMovement } from '../pages/AdminMovement';
+import { MovementDetails, MovementHistory } from '../pages/AdminStockRead';
 import { adminCreatePaths, adminListPaths, adminRecordPaths, receptionPaths, nursingPaths, medicalPaths } from './navigation';
 
 export const routes = [
@@ -32,7 +33,7 @@ export const routes = [
   { path: medicalPaths.record, profile: 'medico', render: () => <MedicalRecord readOnly />, activePath: medicalPaths.history },
   { path: '/admin', profile: 'admin', render: () => <AdminOverview />, menu: { label: 'Visão geral', icon: 'layout-dashboard' } },
   { path: adminListPaths.estoque, profile: 'admin', render: () => <CatalogList key="estoque" />, menu: { label: 'Estoque', icon: 'package' } },
-  { path: adminListPaths.movimentacoes, profile: 'admin', render: () => <AdminList kind="movimentacoes" />, menu: { label: 'Movimentações', icon: 'arrow-left-right' } },
+  { path: adminListPaths.movimentacoes, profile: 'admin', render: () => <MovementHistory />, menu: { label: 'Movimentações', icon: 'arrow-left-right' } },
   { path: adminListPaths.fornecedores, profile: 'admin', render: () => <CatalogList key="fornecedores" suppliers />, menu: { label: 'Fornecedores', icon: 'truck' } },
   { path: adminListPaths.usuarios, profile: 'admin', render: () => <UserList />, menu: { label: 'Usuários', icon: 'users' } },
   { path: '/admin/relatorios', profile: 'admin', render: () => <Reports />, menu: { label: 'Relatórios', icon: 'chart-no-axes-column' } },
@@ -45,4 +46,5 @@ export const routes = [
   { path: adminRecordPaths.supplier, profile: 'admin', activePath: adminListPaths.fornecedores, render: () => <CatalogRecord suppliers /> },
   { path: adminRecordPaths.editSupplier, profile: 'admin', activePath: adminListPaths.fornecedores, render: () => <CatalogRecord suppliers editing /> },
   { path: adminCreatePaths.movimentacoes, profile: 'admin', activePath: adminListPaths.movimentacoes, render: () => <NewMovement /> },
+  { path: adminRecordPaths.movement, profile: 'admin', activePath: adminListPaths.movimentacoes, render: () => <MovementDetails /> },
 ];

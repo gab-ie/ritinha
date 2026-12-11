@@ -37,6 +37,7 @@ export const adminRecordPaths = {
   supplier: `${adminListPaths.fornecedores}/:fornecedorId`,
   editSupplier: `${adminListPaths.fornecedores}/:fornecedorId/editar`,
   editUser: `${adminListPaths.usuarios}/:userId/editar`,
+  movement: `${adminListPaths.movimentacoes}/:movementId`,
 };
 
 const patientsPath = '/recepcao/pacientes';

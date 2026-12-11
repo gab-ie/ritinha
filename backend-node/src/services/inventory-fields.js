@@ -85,9 +85,15 @@ function code(value) {
 function minimum(value) {
     const input = text(value, 13, 'o estoque mínimo');
     if (input === null) return null;
-    if (!/^\d{1,9}(?:\.\d{1,3})?$/.test(input)) {
+    const decimal = exactDecimal(input);
+    if (decimal === null) {
         invalid('Informe um estoque mínimo não negativo, com até nove dígitos inteiros e três casas decimais.');
     }
+    return decimal;
+}
+
+function exactDecimal(input) {
+    if (typeof input !== 'string' || !/^\d{1,9}(?:\.\d{1,3})?$/.test(input)) return null;
     const [integer, fraction] = input.split('.');
     const whole = integer.replace(/^0+(?=\d)/, '');
     const decimal = fraction?.replace(/0+$/, '');
@@ -138,7 +144,7 @@ const catalogs = {
         table: 'stock_items', permission: 'estoque.itens', auditId: 'stock_item_id',
         fields: itemFields, required: ['codigoInterno', 'nome', 'categoria', 'unidade'],
         defaults: { situacao: 'ativo', controleLoteValidade: 'nenhum' }, immutable: 'codigoInterno',
-        list: ['nome', 'codigoInterno', 'categoria', 'unidade', 'estoqueMinimo', 'situacao'],
+        list: ['nome', 'codigoInterno', 'categoria', 'unidade', 'estoqueMinimo', 'situacao', 'controleLoteValidade'],
         search: ['nome', 'codigo_interno'], filters: ['situacao', 'categoria', 'unidade'],
         duplicate: 'stock_items_codigo_interno_key', duplicateMessage: 'Este código interno já está cadastrado.'
     }
@@ -165,4 +171,4 @@ function registrationData(catalog, input, creating) {
     return { expectedRevision, data };
 }
 
-module.exports = { catalogs, registrationData, validateId, validateMinimum };
+module.exports = { catalogs, registrationData, validateId, validateMinimum, exactDecimal, countUnits, text };
