@@ -4,18 +4,17 @@ Interface web para a gestão de policlínicas, com áreas de Recepção, Enferma
 
 ## Executar localmente
 
-Na pasta `frontend/`, com Node.js 26 e npm instalados:
+Siga o [guia principal](../README.md) para instalar as dependências, configurar a API e criar as contas. Em PowerShell, na pasta `frontend/`, use os comandos correspondentes.
 
-```sh
-npm ci
-npm run dev
-npm run lint
-npm run build
+```powershell
+npm.cmd run dev
+npm.cmd run lint
+npm.cmd run build
 ```
 
 O Vite escuta em **http://127.0.0.1:5173** e encerra se a porta estiver ocupada. Ele encaminha `/api` a `http://127.0.0.1:3000`, preservando a origem enviada pelo navegador e os cookies da resposta. O build gera `dist/`.
 
-No backend, configure manualmente `AUTH_ORIGIN=http://127.0.0.1:5173` no arquivo local da aplicação e reinicie o Express com `npm start` em `backend-node/`. Use exatamente o endereço `127.0.0.1` no navegador, pois `localhost` gera outra origem. Use o banco de desenvolvimento já migrado e uma conta ativa existente. Em instalação nova, siga a preparação descrita no [README do backend](../backend-node/README.md#autenticação-e-sessões).
+No backend, configure `AUTH_ORIGIN=http://127.0.0.1:5173` para o proxy padrão. Use exatamente o endereço `127.0.0.1` no navegador, pois `localhost` gera outra origem. Entre com uma conta sintética ativa do banco selecionado e já migrado.
 
 ## Sessão e navegação
 
@@ -50,30 +49,20 @@ Para validar com dados sintéticos, cadastre um paciente com nome e data de nasc
 
 ### Atendimentos da Recepção
 
-Após a responsável aplicar a sexta migration, entre como recepcionista e abra **Recepção → Registrar chegada**. Pesquise o paciente e escolha **Registrar chegada** na linha correspondente ou nos detalhes do cadastro. No diálogo, confira nome, nascimento e prontuário, marque a confirmação e registre. A página de detalhes deve exibir **Aguardando triagem** e a chegada no horário de Brasília. Recarregue, volte à listagem e localize o atendimento pelo nome ou prontuário.
+Com as migrations oficiais aplicadas, entre como recepcionista e abra **Recepção → Registrar chegada**. Pesquise o paciente e escolha **Registrar chegada** na linha correspondente ou nos detalhes do cadastro. No diálogo, confira nome, nascimento e prontuário, marque a confirmação e registre. A página de detalhes deve exibir **Aguardando triagem** e a chegada no horário de Brasília. Recarregue, volte à listagem e localize o atendimento pelo nome ou prontuário.
 
 Tente registrar outra chegada para o mesmo paciente antes de encerrar a primeira. Confira a mensagem de conflito e a existência de um único atendimento ativo. Abra os detalhes, clique em **Cancelar atendimento**, escolha um motivo e confirme. Após recarregar, confira o estado, o motivo e o horário registrados. Use o filtro **Cancelado** para localizar o registro e verifique que uma nova chegada desse paciente passa a ser possível. Com contas dos outros perfis, confira a recusa ao abrir diretamente a URL de detalhe.
 
 Na **Visão Geral**, confira que uma nova chegada aumenta **Chegadas hoje** e **Aguardando triagem**, aparece em **Movimentação do dia** e gera uma atualização. Ao cancelar, o registro permanece na movimentação, sai da fila e acrescenta um cancelamento em **Últimas atualizações**. Ainda no perfil Recepção, abra os detalhes do paciente e confira o **Histórico de atendimentos**, com horário, situação, motivo de cancelamento quando aplicável e link aos detalhes. O histórico é paginado e inclui atendimentos de dias anteriores.
 
-Use **Atualizar** ou retorne à aba para conferir uma mudança feita em outra sessão. Se a API estiver indisponível, as consultas exibem erro ou a tela de sessão indisponível, conforme a etapa da requisição. Uma resposta bem-sucedida sem registros exibe a lista vazia e, na Visão Geral, os totais reais. A contagem diária de finalizações fica pendente da integração clínica.
+Use **Atualizar** ou retorne à aba para conferir uma mudança feita em outra sessão. Se a API estiver indisponível, as consultas exibem erro ou a tela de sessão indisponível, conforme a etapa da requisição. Uma resposta bem-sucedida sem registros exibe a lista vazia e, na Visão Geral, os totais reais, incluindo as finalizações do dia operacional.
 
-### Telas sem integração de dados
+### Triagem, atendimento médico e Administração
 
-| Tela | Prévia sem registro | Rota dependente de registro |
-| --- | --- | --- |
-| Ficha de triagem | `/enfermagem/ficha` | `/enfermagem/ficha/:atendimentoId` |
-| Registro de triagem | — | `/enfermagem/registros/:atendimentoId` |
-| Atendimento médico | `/medico/atendimento` | `/medico/atendimento/:atendimentoId` |
-| Registro médico em leitura | `/medico/registro` | `/medico/registro/:atendimentoId` |
-| Detalhes do item | `/admin/estoque/detalhes` | `/admin/estoque/:itemId` |
-| Editar item | `/admin/estoque/editar` | `/admin/estoque/:itemId/editar` |
-| Editar fornecedor | `/admin/fornecedores/editar` | `/admin/fornecedores/:fornecedorId/editar` |
-
-A rota `/admin/movimentacoes/nova` permite revisar os quatro tipos. Para abrir um deles diretamente, acrescente `?tipo=entrada`, `?tipo=saida`, `?tipo=transferencia` ou `?tipo=ajuste`.
+Acesse as fichas e os históricos a partir das filas e listas do perfil autorizado. O fluxo ligado ao prontuário inclui a triagem, a consulta e a finalização. Na Administração, as listas de fornecedores e itens, as posições de estoque, o histórico de movimentos, a Visão Geral e os relatórios consultam dados persistidos. O formulário de movimentações oferece entrada, saída e transferência. [Fluxo da triagem](../backend-node/README.md#ficha-clínica-de-triagem--entrega-52) · [Finalização médica](../backend-node/README.md#entrega-62--finalização-e-histórico-médico) · [Movimentações](../backend-node/README.md#entrega-72--lotes-saldos-e-movimentações) · [Indicadores e relatórios](../backend-node/README.md#entrega-73--visão-geral-administrativa-e-relatórios)
 
 ## Integração e hospedagem
 
-Os módulos de negócio mantêm os estados vazios e as telas dependentes de registro continuam indicando indisponibilidade até que suas APIs sejam integradas. O retorno à aba pode remontar a tela protegida enquanto a sessão é validada. A etapa não recupera rascunhos.
+As telas distinguem carregamento, resultado vazio e indisponibilidade. A sessão é revalidada ao retornar à aba. Enquanto a verificação está em curso, a interface oculta a tela protegida e mantém os rascunhos em memória quando a sessão continua válida.
 
 Na futura hospedagem, sirva frontend e `/api` pela mesma origem HTTPS, com a origem pública exata em `AUTH_ORIGIN`. Configure o servidor para entregar `index.html` ao abrir ou recarregar rotas da aplicação e preserve as respostas próprias dos arquivos estáticos e de `/api`. O proxy desta configuração atende ao servidor de desenvolvimento.

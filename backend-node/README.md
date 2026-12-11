@@ -1,5 +1,7 @@
 # Backend do Sistema Rita
 
+Para instalar e executar o sistema em outra máquina, comece pelo [guia principal do Rita](../README.md). Este documento detalha o PostgreSQL, as permissões, os contratos da API e o histórico das entregas.
+
 Este diretório contém a fundação da API HTTP do Sistema Rita. Ele reúne a configuração do processo, a aplicação Express, os middlewares básicos de segurança e tratamento de erros e os testes automatizados.
 
 ## Ambiente
@@ -10,7 +12,7 @@ A partir da raiz do repositório, instale as versões fixadas no lockfile com o 
 
 ```sh
 cd backend-node
-npm ci
+npm.cmd ci
 ```
 
 ## Configuração e execução local
@@ -177,10 +179,10 @@ O backend usa `argon2@0.45.2` em CommonJS. Cada geração usa Argon2id versão 1
 
 ### Provisionar o primeiro administrador
 
-O comando local cria uma única conta administrativa ativa para iniciar a instalação. O futuro cadastro regular de profissionais usará convites individuais para que cada titular defina sua senha.
+O comando local cria uma única conta administrativa ativa para iniciar a instalação. O cadastro de profissionais é feito pelo administrador, com ativação assistida no terminal.
 
 1. Aplique previamente as migrations oficiais no ambiente escolhido usando o executor da seção **Migrations**. O comando de usuários exige a tabela com o esquema atual.
-2. Em um terminal local privativo, entre em `backend-node/`. Para a instalação de desenvolvimento, execute `npm run users:bootstrap-admin -- development`. O destino `test` seleciona explicitamente o banco de teste. O único argumento é o ambiente.
+2. Em um terminal local privativo, entre em `backend-node/`. Para a instalação de desenvolvimento, execute `npm.cmd run users:bootstrap-admin -- development` no PowerShell. O destino `test` seleciona explicitamente o banco de teste. O único argumento é o ambiente.
 3. Confira o banco e a conta exibidos. O comando usa `.env` para `rita_dev_app` ou `.env.test` para `rita_test_app` e valida o banco, o usuário autenticado e o papel ativo. Informe nome completo, e-mail e, opcionalmente, username.
 4. Digite a senha e a confirmação nos dois prompts ocultos. Use um terminal com entrada e saída interativas e suporte à desativação do eco. O comando recusa redirecionamentos. A senha do administrador é informada apenas nos prompts. A confirmação de criação aparece após o commit no PostgreSQL.
 
