@@ -5,7 +5,7 @@ import { NursingOverview, TriageForm, TriageHistory } from '../pages/Nursing';
 import { TriageQueue } from '../pages/TriageQueue';
 import { MedicalOverview, MedicalQueue, MedicalHistory } from '../pages/Medical';
 import { MedicalRecord } from '../pages/MedicalRecord';
-import { AdminOverview, Reports } from '../pages/Admin';
+import { AdminOverview, Reports } from '../pages/AdminReports';
 import { CatalogList, CatalogRecord } from '../pages/AdminForms';
 import { UserForm, UserList } from '../pages/AdminUsers';
 import { NewMovement } from '../pages/AdminMovement';

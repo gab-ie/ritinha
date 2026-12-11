@@ -698,3 +698,64 @@ Após as suítes, uma consulta somente de leitura em `rita_test` confirmou zero 
 Estornos, correções formais, movimentos retroativos, bloqueio de lotes e cadastro de locais pela interface ficam pendentes. A Entrega 7.3 pode usar as posições, o histórico e os códigos de operação para definir alertas e indicadores da Visão Geral e relatórios. A implementação é acadêmica e administrativa. Integrações governamentais, dispensação, operações clínicas, compras, faturamento e gestão financeira ficam fora do escopo.
 
 A branch permanece `feature/backend-node`, com HEAD em `bf48ce7b0e57f5b728258f002845d9b1cc140789`. As alterações ficam na árvore de trabalho e o índice está vazio. A validação manual da responsável antecede o vigésimo primeiro commit.
+
+
+## Entrega 7.3 — Visão Geral administrativa e relatórios
+
+### Consolidação da Entrega 7.2
+
+A responsável confirmou a validação manual de movimentações, concorrência, permissões, atualização do saldo após conflito, preservação de formulário e responsividade. O 21º commit local foi `80b7bdd66844157e785eca93848277f3644911d2`, `feat: implementar lotes saldos e movimentacoes de estoque`. Os 247 testes passaram, assim como lint, build, sintaxe e diff. O índice revisado continha apenas os 29 arquivos da entrega. A árvore ficou limpa após o commit e `rita_test` ficou sem esquemas, objetos ou funções residuais. As auditorias npm completa e de produção retornaram zero ocorrências nos dois projetos. O advisory do `uuid@8.3.2` permanece registrado na seção anterior. Os estilos da revisão de tabelas são específicos de estoque, posições e movimentações. Os componentes e estilos gerais usados nos setores assistenciais conservaram sua aparência e seus contratos.
+
+### Visão Geral
+
+A Visão Geral preserva os quatro cartões e os dois tipos de alerta do protótipo. As contagens e listas vêm da mesma consulta sobre o catálogo, a view de posições e o histórico imutável. Cada indicador tem sua própria unidade de contagem. [Consulta de indicadores](src/services/stock-overview.js) · [Interface](../frontend/src/pages/AdminReports.jsx)
+
+| Indicador ou lista | Regra |
+| --- | --- |
+| Itens cadastrados | Total de itens do catálogo, ativos e inativos |
+| Estoque baixo | Itens ativos com mínimo configurado e disponível da unidade estritamente inferior a esse mínimo |
+| Movimentações recentes | Quantidade de operações nos sete dias civis incluindo hoje, em São Paulo. A lista exibe as dez mais recentes. Cada transferência vale uma operação |
+| Fornecedores ativos | Contagem dos fornecedores com situação ativa |
+| Alertas de estoque baixo | Até dez itens do indicador, em ordem de nome e UUID. Para comparação, um item sem posição tem disponível equivalente a zero. Na apresentação, permanece identificado como sem posição registrada |
+| Alertas de validade | Até dez lotes com saldo físico positivo e validade entre hoje e o 30º dia seguinte, incluídos os dois limites. O mesmo lote em vários locais aparece uma vez |
+
+O relatório de posição também filtra lotes vencidos com saldo físico positivo. Sua quantidade física permanece visível e a parcela vencida continua excluída do disponível. Nenhum indicador soma quantidades físicas de unidades diferentes.
+
+### Relatórios e contratos
+
+- **Posição de estoque.** Mostra a posição atual por produto, lote e local, com saldos físico e disponível, unidade, validade, mínimo e situação cadastral. Itens sem movimentação aparecem com saldos ausentes na consulta sem filtro de localização. Posições já movimentadas podem exibir zero. O filtro abaixo do mínimo considera o disponível total da unidade, mesmo quando a consulta exibe apenas um local. A data operacional na tela identifica o dia da consulta.
+- **Movimentações e consumo.** Lista entradas, saídas para consumo, baixas por perda, avaria ou vencimento e transferências internas. A transferência é uma linha com origem e destino e permanece distinta do consumo e das perdas. Cada quantidade é exibida com sua unidade original. O período aceita limites independentes em datas civis brasileiras. O início inclui a meia-noite da primeira data e o fim exclui a meia-noite seguinte à última data, em `America/Sao_Paulo`. Sem datas, a consulta apresenta todo o histórico paginado.
+
+| Endpoint GET | Filtros |
+| --- | --- |
+| `/api/stock/overview` | Consulta sem filtros |
+| `/api/stock/reports/positions` | `q`, `itemId`, `categoria`, `localId`, `situacaoEstoque`, `page` e `limit`. Situações `abaixo_minimo`, `proximo_vencimento` e `vencido` |
+| `/api/stock/reports/movements` | `q`, `itemId`, `categoria`, `localId`, `tipo`, `motivoSaida`, `setorConsumidor`, `dataInicial`, `dataFinal`, `page` e `limit` |
+
+As listas usam 20 linhas por página por padrão, com máximo de 50 e desempate por UUID. A pesquisa de posições usa produto, código e lote. A de movimentos inclui também a referência. Filtros desconhecidos, períodos invertidos, tipos incompatíveis com o motivo ou setor e valores inválidos são recusados. [Router](src/http/stock.js) · [Filtros e projeções](src/services/stock-movements.js)
+
+A Visão Geral exige `estoque.movimentacoes.consultar` e os relatórios exigem `relatorios.estoque.consultar`. São permissões administrativas já existentes. A sessão é revalidada, as variáveis das consultas são vinculadas e as projeções excluem dados clínicos, conteúdo de auditoria e dados de sessão. Nenhum privilégio PostgreSQL foi acrescentado. Os relatórios reutilizam as estruturas SQL da Entrega 7.2 e a conexão Sequelize.
+
+### Interface e verificação
+
+A abertura, o retorno à aba após revalidação e a atualização manual consultam a API. O relatório aplica apenas os filtros confirmados no botão Gerar relatório. O rascunho dos filtros é preservado quando a aba retorna. A infraestrutura compartilhada cancela consultas antigas e descarta respostas obsoletas. As consultas passivas preservam a política de duração da sessão. A interface diferencia carregamento, falha, ausência de correspondências e contagens igual a zero. O resultado é paginado e a rolagem horizontal fica dentro da tabela. A posição atual não oferece filtro de data histórica. [Telas](../frontend/src/pages/AdminReports.jsx) · [Leitura compartilhada](../frontend/src/pages/useAttendanceRead.js) · [Estilos](../frontend/src/styles/admin-forms.css)
+
+Passaram **250 testes** em 10/12/2026, com 194 de backend, 46 de frontend e dez cenários no Chrome. Os 247 anteriores foram preservados. A integração verificou autorizações, vazio real, mínimo, lotes vencidos com e sem saldo, limite de 30 dias, precisão, filtros, paginação e conciliação com movimentos. O cenário novo fez movimentações com a API real de `rita_test`, verificou a atualização ao retornar à aba, conservou o rascunho dos filtros e simulou indisponibilidade. A revisão confirmou a formatação brasileira, unidades explícitas, leitura de tabelas em desktop, 900 px e 390 px, controles rotulados e ausência de informação clínica. Lint, build, sintaxe e verificações de diff passaram. [Integração](tests/integration/stock.integration.js) · [Chrome](tests/fixtures/stock-reports-browser.js)
+
+#### Roteiro de validação manual
+
+1. Em `rita_test`, como admin, cadastre um item sintético ativo com mínimo e validade. Abra a Visão Geral e confira o alerta de mínimo.
+2. Em outra sessão, registre uma entrada acima do mínimo com validade nos próximos 30 dias. Retorne à aba inicial e confira o novo total de movimentos, a saída do alerta de mínimo e a inclusão no alerta de validade.
+3. No relatório de posição, pesquise o código, aplique a categoria e verifique saldo, unidade, lote e validade. Faça uma transferência e confira a distribuição entre origem e destino. Compare as posições com o total do item.
+4. No relatório de movimentações, selecione o período em `DD/MM/AAAA` e alterne entre consumo, baixa e transferência. Verifique que os resultados respeitam os filtros e que uma transferência continua distinta do consumo. Repita a consulta em janela intermediária e móvel.
+5. Experimente um filtro sem resultado, uma indisponibilidade temporária e a tentativa de abrir os endpoints com perfil assistencial.
+
+### Arquivos e limites
+
+- Backend. [Router](src/http/stock.js), [consultas de estoque](src/services/stock-movements.js), [indicadores](src/services/stock-overview.js) e [testes de integração](tests/integration/stock.integration.js).
+- Frontend. [Visão Geral e relatórios](../frontend/src/pages/AdminReports.jsx), [listagens administrativas](../frontend/src/pages/Admin.jsx), [rotas](../frontend/src/config/routes.jsx) e [estilos](../frontend/src/styles/admin-forms.css).
+- Navegador. [Cenário de indicadores e relatórios](tests/fixtures/stock-reports-browser.js) e [executor Chrome](tests/integration/attendance-resume.browser.js).
+
+As duas telas concluem o escopo funcional acadêmico previsto. O protótipo exibia Exportar relatório como controle indisponível. A consulta permanece na interface, com PDF e Excel registrados como melhorias futuras. Projeções históricas de saldo, indicadores financeiros, inventário avançado, estornos, bloqueio de lotes e integrações externas também ficam fora do escopo atual.
+
+A branch permanece `feature/backend-node`, com HEAD em `80b7bdd66844157e785eca93848277f3644911d2`. A Entrega 7.3 está na árvore de trabalho com índice vazio e aguarda validação manual antes do 22º commit.

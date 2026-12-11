@@ -1,48 +1,10 @@
-import { useState } from 'react';
-import { Button, Card, Empty, Field, FormGrid, Glyph, Stats } from '../components/UI';
+import { Button, Card, Field, FormGrid, Glyph } from '../components/UI';
 import { AdminHeading, AdminRecordLink, AdminRules, AdminTable } from '../components/AdminUI';
-import { accountStatuses, categories, movementTypes, optionLabel, profiles, recordOptions, registrationStatuses, states, stockUnits } from '../config/administration';
+import { accountStatuses, categories, movementTypes, optionLabel, profiles, registrationStatuses, states, stockUnits } from '../config/administration';
 import { adminCreatePaths, adminRecordPaths } from '../config/navigation';
 import { displayCalendarInput, readFilterValues } from '../config/dates';
 import { displayCnpj, displayMinimum, displayPhone } from './inventory-fields';
 import '../styles/admin-forms.css';
-
-const overviewIndicators = [
-  ['itens', 'Itens cadastrados', 'Medicamentos, insumos e materiais em catálogo.'],
-  ['estoqueBaixo', 'Estoque baixo', 'Itens com estoque abaixo do ponto de pedido.'],
-  ['movimentacoes', 'Movimentações recentes', 'Operações de estoque nos últimos 7 dias.'],
-  ['fornecedores', 'Fornecedores', 'Cadastrados e ativos para reposições.'],
-];
-
-export function AdminOverview({ indicadores, movimentacoes = [], alertas }) {
-  const [alertType, setAlertType] = useState('estoqueBaixo');
-  const visibleAlerts = alertas?.[alertType] ?? [];
-
-  return <>
-    <AdminHeading title="Visão geral" description="Painel administrativo de gestão de estoque, fornecedores e usuários." />
-    <div className="admin-overview-stats">
-      <Stats items={overviewIndicators.map(([key, title, note]) => ({ title, note, value: indicadores?.[key] }))} />
-    </div>
-    <div className="admin-overview-grid">
-      <Card title="Movimentações recentes" description="Últimas operações administrativas e de estoque."
-        action={<span className="admin-period">7 dias</span>}>
-        <AdminTable label="Movimentações recentes" columns={['Item', 'Tipo de movimentação', 'Quantidade', 'Data']}
-          rows={movimentacoes.map(row => ({ id: row.id, cells: [row.produto, optionLabel(movementTypes, row.tipo), row.quantidade, displayCalendarInput(row.dataHora) || null] }))}
-          title="Nenhuma movimentação registrada" />
-      </Card>
-      <Card title="Alertas de estoque" description="Reposição e validade dos produtos." className="admin-alerts">
-        <div className="admin-alert-controls" role="group" aria-label="Tipo de alerta">
-          {[['estoqueBaixo', 'Estoque baixo'], ['vencimento', 'Próximos do vencimento']].map(([key, label]) => (
-            <Button key={key} variant={alertType === key ? 'soft' : 'outline'} aria-pressed={alertType === key} onClick={() => setAlertType(key)}>{label}</Button>
-          ))}
-        </div>
-        {visibleAlerts.length ? <ul className="admin-alert-list">{visibleAlerts.map(row => (
-          <li key={row.id}><strong>{row.produto}</strong><span>{row.descricao}</span></li>
-        ))}</ul> : <Empty title="Nenhum alerta disponível" icon={null} />}
-      </Card>
-    </div>
-  </>;
-}
 
 const supplierInfo = [
   { label: 'Identificação', description: 'Razão social, nome fantasia e CNPJ' },
@@ -184,47 +146,5 @@ export function AdminList({ kind, registros = [], origensDestinos = [], onFilter
     </Card>
     {kind === 'fornecedores' && <AdminRules title="Informações do cadastro" description="Dados cadastrais de cada fornecedor." items={supplierInfo} />}
     {kind === 'usuarios' && <AdminRules title="Perfis e permissões" description="Atribuições dos quatro perfis de acesso." items={profiles} />}
-  </>;
-}
-
-const reportTypes = [
-  { value: 'posicao', label: 'Posição de estoque', description: 'Saldo atual, localização, lotes e validade dos itens.' },
-  { value: 'movimentacoes', label: 'Movimentações e consumo', description: 'Entradas, saídas, transferências e consumo por setor.' },
-];
-
-export function Reports({ itens = [], locais = [], setores = [] }) {
-  return <>
-    <AdminHeading title="Relatórios" description="Consulta de posição de estoque e movimentações da unidade." />
-    <form className="admin-report-form" onSubmit={event => event.preventDefault()}>
-      <Card title="Tipo de relatório">
-        <fieldset className="admin-report-types" aria-label="Tipo de relatório">
-          {reportTypes.map(type => <label key={type.value}>
-            <input type="radio" name="tipoRelatorio" value={type.value} required />
-            <span><strong>{type.label}</strong><small>{type.description}</small></span>
-          </label>)}
-        </fieldset>
-      </Card>
-      <Card title="Parâmetros da consulta" description="Selecione o tipo de relatório e informe os filtros aplicáveis.">
-        <div className="admin-report-grid">
-          <Field name="dataInicial" label="Data inicial" type="date" />
-          <Field name="dataFinal" label="Data final" type="date" />
-          <Field name="itemId" label="Produto" placeholder="Selecionar produto" options={recordOptions(itens)} disabled={!itens.length} />
-        </div>
-        <div className="admin-report-grid admin-report-footer">
-          <Field name="localId" label="Local de estoque" placeholder="Selecionar local" options={recordOptions(locais)} disabled={!locais.length} />
-          <Field name="setorId" label="Setor consumidor" placeholder="Selecionar setor" options={recordOptions(setores)} disabled={!setores.length} />
-          <div className="admin-inline-actions">
-            <Button variant="outline" type="reset">Limpar filtros</Button>
-            <Button type="submit" disabled>Gerar relatório</Button>
-          </div>
-        </div>
-      </Card>
-    </form>
-    <Card title="Resultado do relatório" description="A visualização será exibida conforme os parâmetros selecionados."
-      action={<Button variant="outline" disabled>Exportar relatório</Button>}>
-      <div className="admin-table admin-report-empty">
-        <Empty title="Nenhum relatório gerado" description="Selecione um tipo de relatório e defina os filtros." icon="file-text" />
-      </div>
-    </Card>
   </>;
 }

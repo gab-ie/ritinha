@@ -1,8 +1,9 @@
 const { createHash } = require('node:crypto');
 const { AttendanceError, acceptFields, pagination } = require('./attendances');
 const { validDate } = require('./consultation-fields');
-const { validateId, text, exactDecimal, countUnits } = require('./inventory-fields');
+const { validateId, text, exactDecimal, countUnits, catalogs } = require('./inventory-fields');
 const { tableName, select, withActor, escapePattern } = require('./inventory');
+const { operationalDay, belowMinimum, nearExpiry, expiredStock, availableByItem, stockOverview } = require('./stock-overview');
 
 const kinds = ['entrada', 'saida', 'transferencia'];
 const reasons = ['consumo', 'perda', 'avaria', 'vencimento'];
@@ -153,7 +154,7 @@ async function createMovement(User, table, kind, body, actor, transaction) {
 }
 
 function stockRows(table, resource) {
-    if (resource === 'movements') return {
+    if (resource === 'movements' || resource === 'reportMovements') return {
         fields: movementColumns, from: movementFrom(table),
         order: '"dataHora" DESC, id DESC',
         filters: { itemId: 'm.item_id = $itemId', localId: '(m.origin_id = $localId OR m.destination_id = $localId)' },
@@ -165,6 +166,22 @@ function stockRows(table, resource) {
         from: `FROM ${table('stock_lots')} l JOIN ${table('stock_items')} i ON i.id = l.item_id`,
         order: 'produto, validade NULLS LAST, id',
         filters: { itemId: 'l.item_id = $itemId' }, search: ['i.nome', 'i.codigo_interno', 'l.lot_number']
+    };
+    if (resource === 'reportPositions') return {
+        fields: `i.id AS "itemId", i.nome AS produto, i.codigo_interno AS "codigoInterno", i.categoria, i.unidade,
+            i.situacao, trim_scale(i.estoque_minimo)::text AS "estoqueMinimo",
+            coalesce(${belowMinimum}, false) AS "abaixoMinimo",
+            coalesce(${expiredStock}, false) AS vencido,
+            p.lot_id AS "loteId", l.lot_number AS "numeroLote", l.expires_on::text AS validade,
+            p.location_id AS "localId", loc.name AS local, trim_scale(p.physical)::text AS "saldoFisico",
+            trim_scale(p.available)::text AS "saldoDisponivel"`,
+        from: `FROM ${table('stock_items')} i LEFT JOIN ${table('stock_positions')} p ON p.item_id = i.id
+            LEFT JOIN ${table('stock_lots')} l ON l.id = p.lot_id
+            LEFT JOIN ${table('stock_locations')} loc ON loc.id = p.location_id
+            LEFT JOIN (${availableByItem(table)}) b ON b.item_id = i.id`,
+        order: 'produto, "itemId", local, validade NULLS LAST, "loteId", "localId"',
+        filters: { itemId: 'i.id = $itemId', localId: 'p.location_id = $localId' },
+        search: ['i.nome', 'i.codigo_interno', 'l.lot_number']
     };
     return {
         fields: positionColumns,
@@ -178,10 +195,15 @@ function stockRows(table, resource) {
 
 async function listStock(User, table, resource, query, transaction) {
     const { fields, from, order, filters, search } = stockRows(table, resource);
-    const movements = resource === 'movements';
+    const movements = resource === 'movements' || resource === 'reportMovements';
+    const positionReport = resource === 'reportPositions';
+    const movementReport = resource === 'reportMovements';
     const allowed = ['q', 'page', 'limit', ...Object.keys(filters)];
     if (movements) allowed.push('tipo', 'dataInicial', 'dataFinal');
     if (resource === 'positions') allowed.push('comSaldo');
+    if (positionReport || movementReport) allowed.push('categoria');
+    if (positionReport) allowed.push('situacaoEstoque');
+    if (movementReport) allowed.push('motivoSaida', 'setorConsumidor');
     acceptFields(query, allowed, 'STOCK_FIELDS_NOT_ALLOWED');
     const page = pagination(query.page, 1, 10000);
     const limit = pagination(query.limit, 20, 50);
@@ -203,6 +225,32 @@ async function listStock(User, table, resource, query, transaction) {
         if (query.comSaldo !== '1') invalid('Use comSaldo=1 para filtrar posições com saldo físico.');
         conditions.push('p.physical > 0');
     }
+    if (query.categoria !== undefined) {
+        bind.category = catalogs.stockItems.fields.categoria(query.categoria);
+        conditions.push('i.categoria = $category');
+    }
+    if (query.situacaoEstoque !== undefined) {
+        const situations = { abaixo_minimo: belowMinimum, vencido: expiredStock, proximo_vencimento: nearExpiry };
+        if (typeof query.situacaoEstoque !== 'string' || !Object.hasOwn(situations, query.situacaoEstoque)) {
+            invalid('Selecione uma situação de estoque.');
+        }
+        conditions.push(situations[query.situacaoEstoque]);
+    }
+    if (query.motivoSaida !== undefined) {
+        if (!reasons.includes(query.motivoSaida) || (query.tipo !== undefined && query.tipo !== 'saida')) {
+            invalid('Selecione um motivo válido para as saídas.');
+        }
+        bind.reason = query.motivoSaida;
+        conditions.push('m.exit_reason = $reason');
+    }
+    if (query.setorConsumidor !== undefined) {
+        if (!sectors.includes(query.setorConsumidor) || (query.tipo !== undefined && query.tipo !== 'saida')
+            || (query.motivoSaida !== undefined && query.motivoSaida !== 'consumo')) {
+            invalid('O setor consumidor se aplica às saídas por consumo.');
+        }
+        bind.sector = query.setorConsumidor;
+        conditions.push('m.consumer_sector = $sector');
+    }
     if (movements) {
         if (query.tipo !== undefined) {
             if (!kinds.includes(query.tipo)) invalid('Selecione um tipo de movimentação.');
@@ -223,7 +271,8 @@ async function listStock(User, table, resource, query, transaction) {
     const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
     const [result] = await select(User, `WITH matches AS (SELECT ${fields} ${from} ${where}),
         page_rows AS (SELECT * FROM matches ORDER BY ${order} LIMIT $limit OFFSET $offset)
-        SELECT coalesce((SELECT json_agg(page_rows ORDER BY ${order}) FROM page_rows), '[]'::json) AS items,
+        SELECT ${positionReport ? operationalDay + '::text AS "dataOperacional",' : ''}
+               coalesce((SELECT json_agg(page_rows ORDER BY ${order}) FROM page_rows), '[]'::json) AS items,
                (SELECT count(*) FROM matches)::int AS total`, bind, transaction);
     return { ...result, page, limit };
 }
@@ -240,6 +289,7 @@ async function runStock(User, auth, permission, { resource, id, query, kind, bod
                 return select(User, `SELECT id, code AS codigo, name AS nome FROM ${table('stock_locations')}
                     ORDER BY CASE WHEN code = 'principal' THEN 0 ELSE 1 END, name, id`, {}, transaction);
             }
+            if (resource === 'overview') return stockOverview(User, table, transaction);
             return listStock(User, table, resource, query, transaction);
         });
     } catch (error) {

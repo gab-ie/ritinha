@@ -30,6 +30,7 @@ const { hashPassword } = require('../../src/services/passwords');
 const { createSessions } = require('../../src/services/sessions');
 const { verifyInventory } = require('../fixtures/inventory-browser');
 const { verifyStock } = require('../fixtures/stock-browser');
+const { verifyStockReports } = require('../fixtures/stock-reports-browser');
 
 async function until(read, description) {
     const deadline = Date.now() + 8000;
@@ -635,6 +636,12 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                             await send('Network.setCookie', { name: 'rita_session', value: admin.Cookie.split('=')[1],
                                 url: origin, httpOnly: true, sameSite: 'Strict' });
                             await send('Page.navigate', { url: origin + '/admin/relatorios' });
+                            await until(() => evaluate(() => {
+                                const movement = document.querySelector('input[name=tipoRelatorio][value=movimentacoes]');
+                                if (!movement) return false;
+                                movement.click();
+                                return movement.checked;
+                            }), 'selecionar o relatório de movimentações');
                             await until(() => evaluate(() => !!document.querySelector('input[name=dataInicial]')), 'abrir os filtros');
                             const edit = value => evaluate(entered => {
                                 const input = document.querySelector('input[name=dataInicial]');
@@ -663,6 +670,9 @@ test('detalhes da Recepção refletem a triagem de outra sessão na volta à aba
                             await withChrome(executable, browser => verifyStock(browser, origin, { login, until, mobile, interceptRead }));
                         });
                     }
+                    await t.test('visão geral e relatórios refletem movimentos e revalidação no Chrome', async () => {
+                        await withChrome(executable, browser => verifyStockReports(browser, origin, { login, until, interceptRead }));
+                    });
                 } finally {
                     interceptRead.cleanup();
                     await new Promise((done, failed) => server.close(error => error ? failed(error) : done()));

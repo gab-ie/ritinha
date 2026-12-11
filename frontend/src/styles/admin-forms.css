@@ -200,6 +200,14 @@
   min-width: 1060px;
 }
 
+.admin-table-report-positions .data-table {
+  min-width: 1050px;
+}
+
+.admin-table-report-movements .data-table {
+  min-width: 870px;
+}
+
 .admin-table-movimentacoes .data-table,
 .admin-table-positions .data-table {
   min-width: 820px;
@@ -220,6 +228,17 @@
 .admin-table-movimentacoes td:is(:first-child, :nth-child(4)),
 .admin-table-positions td:nth-child(n+3):nth-child(-n+5),
 :is(.admin-table-estoque, .admin-table-movimentacoes) .data-table .button {
+  white-space: nowrap;
+}
+
+:is(.admin-table-overview, .admin-table-report-positions, .admin-table-report-movements) :is(th, td) {
+  overflow-wrap: break-word;
+}
+
+.admin-table-overview td:nth-child(n+3),
+.admin-table-report-positions td:is(:nth-child(6), :nth-child(7)),
+.admin-table-report-movements td:is(:first-child, :nth-child(4)),
+:is(.admin-table-report-positions, .admin-table-report-movements) .data-table .button {
   white-space: nowrap;
 }
 

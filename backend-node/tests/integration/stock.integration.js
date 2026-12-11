@@ -63,8 +63,24 @@ async function exercise(t, db, sequelize, schema) {
     const adminSql = (sql, bind = {}) => db.query(sql, { bind });
     const locationList = await get(apiPath + '/locations');
     const [{ id: main }, { id: support }] = locationList;
-    const [{ today, yesterday, tomorrow }] = await rows(`SELECT day::text AS today, (day-1)::text AS yesterday, (day+1)::text AS tomorrow
+    const [{ today, yesterday, tomorrow, day30, day31 }] = await rows(`SELECT day::text AS today,
+        (day-1)::text AS yesterday, (day+1)::text AS tomorrow, (day+30)::text AS day30, (day+31)::text AS day31
         FROM (SELECT (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::date AS day) d`);
+    const reportPositions = apiPath + '/reports/positions';
+    const reportMovements = apiPath + '/reports/movements';
+    await t.test('visão geral e relatórios têm autorização administrativa e estados vazios reais', async () => {
+        for (const path of [apiPath + '/overview', reportPositions, reportMovements]) {
+            await send('get', path, null, 'anônimo').expect(401);
+            for (const role of ['recepcao', 'enfermagem', 'medico']) await send('get', path, null, role).expect(403);
+        }
+        const overview = await get(apiPath + '/overview');
+        assert.deepEqual(overview.indicadores, { itens: 0, estoqueBaixo: 0, movimentacoes: 0, fornecedores: 0 });
+        assert.deepEqual(overview.alertas, { estoqueBaixo: [], vencimento: [] });
+        assert.deepEqual(overview.movimentacoes, []);
+        assert.deepEqual((await get(reportPositions)).items, []);
+        assert.deepEqual((await get(reportMovements)).items, []);
+        await send('get', apiPath + '/overview?dataInicial=' + today).expect(400);
+    });
     const supplier = (await send('post', supplierPath, { razaoSocial: 'Fornecedor sintético', cnpj: '00000001000055' }).expect(201)).body;
     const item = await newItem('001', { unidade: 'kg', controleLoteValidade: 'lote_validade' });
     const plain = await newItem('002');
@@ -185,11 +201,17 @@ async function exercise(t, db, sequelize, schema) {
         });
         let current = await totals(age);
         assert.deepEqual([current.saldoFisico, current.saldoDisponivel, current.validadeMaisProxima], ['2.25', '0', null]);
+        const expiredQuery = reportPositions + '?situacaoEstoque=vencido&itemId=' + age.id;
+        const expiredRows = (await get(expiredQuery)).items;
+        assert.deepEqual(expiredRows.map(row => [row.saldoFisico, row.saldoDisponivel, row.validade]), [['2.25', '0', yesterday]]);
+        assert.equal((await get(reportMovements + '?itemId=' + age.id + '&dataFinal=' + yesterday)).total, 1);
+        assert.equal((await get(reportMovements + '?itemId=' + age.id + '&dataInicial=' + today)).total, 0);
         await post('transferencia', from(age, expired.id, { localDestinoId: support })).expect(409);
         await post('saida', from(age, expired.id, { motivoSaida: 'consumo', setorConsumidor: 'admin' })).expect(409);
         await post('saida', from(age, expired.id, { motivoSaida: 'vencimento', observacao: 'Baixa sintética', quantidade: '2.25' })).expect(201);
         current = await totals(age);
         assert.deepEqual([current.saldoFisico, current.saldoDisponivel], ['0', '0']);
+        assert.equal((await get(expiredQuery)).total, 0);
         await send('patch', itemPath + '/' + age.id, { expectedRevision: current.revision, situacao: 'inativo' }).expect(200);
         await post('entrada', entry(age, { validade: tomorrow })).expect(409);
     });
@@ -240,6 +262,61 @@ async function exercise(t, db, sequelize, schema) {
             LEFT JOIN ${schema}.stock_movement_events e ON e.movement_id = m.id WHERE m.item_id = $item`, { item: record.id });
         assert.deepEqual(saved.map(row => row.id).sort(), confirmed.slice().sort());
         assert.ok(saved.every(row => row.id === row.movement_id));
+    });
+
+    await t.test('indicadores e relatórios conciliam posições, unidades, janelas e tipos de operação', async () => {
+        const before = await get(apiPath + '/overview');
+        const record = await newItem('REL-001', { unidade: 'kg', controleLoteValidade: 'lote_validade', estoqueMinimo: '5' });
+        const inactive = await newItem('REL-INATIVO', { estoqueMinimo: '10' });
+        await send('patch', itemPath + '/' + inactive.id, { expectedRevision: inactive.revision, situacao: 'inativo' }).expect(200);
+        const untracked = await get(reportPositions + '?situacaoEstoque=abaixo_minimo&itemId=' + record.id);
+        assert.deepEqual(untracked.items.map(row => [row.saldoFisico, row.saldoDisponivel, row.localId]), [[null, null, null]]);
+        const received = (await post('entrada', entry(record, { numeroLote: 'REL-HOJE', validade: today, quantidade: '2.125' })).expect(201)).body;
+        await post('transferencia', from(record, received.loteId, { localDestinoId: support, quantidade: '0.125' })).expect(201);
+        await post('saida', from(record, received.loteId, { quantidade: '0.25', motivoSaida: 'consumo', setorConsumidor: 'admin' })).expect(201);
+        await post('saida', from(record, received.loteId, { quantidade: '0.375', motivoSaida: 'avaria', observacao: 'Baixa sintética' })).expect(201);
+        const near = (await post('entrada', entry(record, { numeroLote: 'REL-LIMITE', validade: day30 })).expect(201)).body;
+        await post('entrada', entry(record, { numeroLote: 'REL-FORA', validade: day31 })).expect(201);
+
+        const after = await get(apiPath + '/overview');
+        assert.deepEqual(after.indicadores, {
+            itens: before.indicadores.itens + 2, estoqueBaixo: before.indicadores.estoqueBaixo + 1,
+            movimentacoes: before.indicadores.movimentacoes + 6, fornecedores: before.indicadores.fornecedores
+        });
+        assert.equal(after.diasParaVencimento, 30);
+        const alerts = after.alertas.estoqueBaixo.filter(row => row.id === record.id || row.id === inactive.id);
+        assert.deepEqual(alerts.map(row => [row.id, row.saldoDisponivel, row.unidade]), [[record.id, '3.5', 'kg']]);
+        assert.deepEqual(after.alertas.vencimento.filter(row => row.itemId === record.id).map(row => row.id), [received.loteId, near.loteId]);
+        assert.equal(after.movimentacoes.filter(row => row.itemId === record.id).length, 6);
+
+        const query = reportPositions + '?q=rel-001&categoria=material&situacaoEstoque=abaixo_minimo';
+        const a = await get(query + '&limit=1');
+        const b = await get(query + '&limit=1&page=2');
+        assert.equal(a.dataOperacional, today);
+        assert.equal(a.total, 4);
+        assert.notDeepEqual(a.items, b.items);
+        const localized = await get(query + '&localId=' + support);
+        assert.deepEqual(localized.items.map(row => [row.saldoFisico, row.saldoDisponivel, row.unidade]), [['0.125', '0.125', 'kg']]);
+        const nearRows = await get(reportPositions + '?situacaoEstoque=proximo_vencimento&itemId=' + record.id);
+        assert.equal(nearRows.total, 3);
+        assert.ok(nearRows.items.every(row => row.loteId === near.loteId || row.loteId === received.loteId));
+
+        const history = reportMovements + '?q=rel-001&categoria=material&dataInicial=' + today + '&dataFinal=' + today;
+        assert.equal((await get(history)).total, 6);
+        const transfers = (await get(history + '&tipo=transferencia&localId=' + support)).items;
+        const consumption = (await get(history + '&motivoSaida=consumo&setorConsumidor=admin')).items;
+        const losses = (await get(history + '&tipo=saida&motivoSaida=avaria')).items;
+        assert.deepEqual(transfers.map(row => [row.quantidade, row.motivoSaida]), [['0.125', null]]);
+        assert.deepEqual(consumption.map(row => [row.quantidade, row.setorConsumidor]), [['0.25', 'admin']]);
+        assert.deepEqual(losses.map(row => [row.quantidade, row.setorConsumidor]), [['0.375', null]]);
+        assert.deepEqual(Object.keys(consumption[0]).sort(), ['id','tipo','itemId','produto','codigoInterno','loteId','numeroLote','validade',
+            'quantidade','unidade','localOrigemId','origem','localDestinoId','destino','motivoSaida','setorConsumidor','dataHora'].sort());
+        assert.equal((await get(reportMovements + '?q=rel-001&dataInicial=' + tomorrow)).total, 0);
+        await send('get', reportMovements + '?dataInicial=' + tomorrow + '&dataFinal=' + today).expect(422);
+        await send('get', reportMovements + '?tipo=transferencia&motivoSaida=consumo').expect(422);
+        await send('get', reportPositions + '?dataFinal=' + today).expect(400);
+        await send('get', reportPositions + '?categoria=qualquer').expect(422);
+        await send('get', reportPositions + '?limit=51').expect(400);
     });
 
     await t.test('catálogo protege unidade e controles, fornecedor inativo conserva histórico', async () => {

@@ -10,6 +10,7 @@ function createStockRouter({ config, getAuthContext }) {
     const json = express.json({ limit: '8kb' });
     const history = 'estoque.movimentacoes.consultar';
     const catalog = 'estoque.itens.consultar';
+    const reports = 'relatorios.estoque.consultar';
 
     function requireJson(req, res, next) {
         if (!req.is('application/json')) return reject(res, 415, 'JSON_REQUIRED', 'Envie um corpo JSON.');
@@ -18,7 +19,9 @@ function createStockRouter({ config, getAuthContext }) {
 
     function handle(resource, permission, kind) {
         return [requirePermission(permission), ...(kind ? [requireCsrf, requireJson] : []), async (req, res) => {
-            if (req.params.id || kind || resource === 'locations') acceptFields(req.query, [], 'STOCK_FIELDS_NOT_ALLOWED');
+            if (req.params.id || kind || ['locations', 'overview'].includes(resource)) {
+                acceptFields(req.query, [], 'STOCK_FIELDS_NOT_ALLOWED');
+            }
             const { User } = await getAuthContext();
             const result = await runStock(User, res.locals.auth, permission, {
                 resource, kind, id: req.params.id, query: req.query, body: req.body
@@ -31,6 +34,9 @@ function createStockRouter({ config, getAuthContext }) {
 
     router.use(authenticate);
     router.get('/locations', ...handle('locations', catalog));
+    router.get('/overview', ...handle('overview', history));
+    router.get('/reports/positions', ...handle('reportPositions', reports));
+    router.get('/reports/movements', ...handle('reportMovements', reports));
     router.get('/lots', ...handle('lots', catalog));
     router.get('/positions', ...handle('positions', catalog));
     router.get('/movements', ...handle('movements', history));
